@@ -1,0 +1,116 @@
+# Run H kneeAmpTrain - the decoder's kernel amplitude made TRAINABLE
+#
+# Two questions this arm exists to answer:
+#   (1) what does a FIXED decoder look like, i.e. can the response channel learn
+#       anything at all now that it has a live gradient;
+#   (2) is the 1.10 scale LEARNABLE, or does it have to stay a hand calibration?
+#
+# WHY THIS IS A NEW PARAMETERISATION AND NOT A FLAG. Measured 2026-10-14
+# (memory 1.44-1.46): in every arm of this line the decoder received no gradient.
+# Two independent causes, both "a zero that looks like an untrained weight":
+#
+#   * `head.weight[:6] = 0` made `mean_raw` an exact identity zero, so
+#     `d mean_delta / d hidden = 0` and the 4x256 trunk was unreachable;
+#   * `core_sigma = physics_floor` (or `torch.maximum(..., floor)`) replaced or
+#     hard-clamped the learned sigma, killing its gradient too.
+#
+# Proof it mattered: randomising every decoder trunk weight changed the decoded
+# output by exactly 0.000e+00. So the 415,268 decoder parameters were inert while
+# the run reported "830,536 trainable".
+#
+# THE FIX, in this config's terms: the kernel becomes the physical FLOOR and the
+# head supplies a BOUNDED multiplicative correction,
+#
+#     core_sigma = physics_floor * (1 + eps * tanh(head_sigma_rows))
+#     tail_sigma = tail_ratio * core_sigma
+#
+# * multiplicative, so the gradient reaches the head and the trunk;
+# * the kernel still owns the SHAPE and the whole |eta| dependence, so the
+#   response stays mass-blind - the property the earlier structured-mean work
+#   established and this arm must not lose;
+# * `eps = 0.5` bounds the correction to [0.5, 1.5], so the response can never
+#   fall below the physics prior and cannot run away the way the free-MLP control
+#   did (that arm read 1.20x CMS);
+# * the surviving head rows are re-drawn with std 1e-3 and ZERO bias, so the step
+#   starts at exactly the shipped kernel (measured: mean factor 0.9981) while
+#   `d(amplitude)/d(weight)` is non-zero.
+#
+# A HONEST NOTE ON `eps`. Bounding the correction is what distinguishes this from
+# re-running the free MLP. It is also a modelling choice: the truth could need a
+# correction larger than 50 %, and this arm could not express it. `eps` is
+# therefore part of the readout, not a detail.
+#
+# INFORMATION DISCIPLINE. The mean rows stay stripped, so the unidentifiability
+# found in the mean map cannot come back through a side door. Upsilon is never
+# opened: training, tuning and checkpoint selection see J/psi and Z only.
+#
+# Pre-declared readout (fixed BEFORE the run):
+#   Primary, the mechanism: `parameters_with_gradient` must equal the trainable
+#     count in history.json - i.e. the decoder trunk really is being trained.
+#     The activity guard fails the run if not.
+#   Primary, the learned number: the effective amplitude factor
+#     `1 + eps*tanh(head)` must move off 1.0 on its own. The hand calibration
+#     from the J/psi and Z within-z targets is 1.078; the value that satisfies
+#     J/psi, Z and the Upsilon 1S peak together is 1.10. Reaching 1.06-1.13
+#     confirms the marginal objective can find it; staying within 1.00 +/- 0.02
+#     means it cannot and the calibration must stay external.
+#   Primary, the observable: the component-resolved 1S peak sigma ratio must land
+#     in [0.95, 1.05] without any Upsilon input.
+#   Regression: the J/psi within-z width must not blow past the data. The free
+#     MLP control reads 0.754 of the requirement with a 20.9x per-event mean-map
+#     error; this arm must stay inside the (0.8, 1.25) gate band.
+#   Falsifier: if the amplitude moves but the 1S ratio does not, the peak width is
+#     not amplitude-limited and the kernel branch needs re-deriving from the
+#     encoder side.
+#
+# Budget: 20 epochs, stage 1 only (~30 min). One controlled change versus
+# cms_Joint_runH_kneeStdMEANOFF.yaml: the noise-amplitude parameterisation.
+extends: cms_Joint_runH_kneeStdMEANOFF.yaml
+
+run_label: "Run H kneeAmpTrain - decoder kernel amplitude trainable (multiplicative, bounded)"
+run_name: Run_H_kneeAmpTrain
+
+model:
+  # The kernel supplies the FLOOR, not the whole amplitude.
+  freeze_noise_amplitude: false
+  noise_amplitude_mode: kernel_trainable
+  amplitude_epsilon: 0.5
+  decoder_noise_overrides:
+    freeze_noise_amplitude: false
+    noise_amplitude_mode: kernel_trainable
+    amplitude_epsilon: 0.5
+    # Same twelve numbers as kneeAmp (the shipped kernel x 1.10): the shippped
+    # calibration is the starting point, and whether training walks away from it
+    # is exactly what this arm measures.
+    core_sigma_floor_spec:
+      eta_bins: [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4]
+      linear_offset: [0.0066735, 0.0075803, 0.0090003, 0.0098837, 0.0102841, 0.0098744]
+      linear_slope: [0.00113845, 0.00129314, 0.00153538, 0.00168609, 0.00175439, 0.00168449]
+      knee_pt_gev: 20.0
+      tail_ratio: 0.25
+      sigma_cap: 0.25
+      pt_max_gev: 200
+      form: >-
+        sigma_logpT = scale * (offset(eta) + slope(eta) * max(0, pT - knee_pt_gev))
+      provenance:
+        method: >-
+          the shipped H_kneeStd tables x 1.10 (the scale best satisfying the
+          J/psi within-z width, the Z within-z width and the Upsilon 1S peak) as
+          the STARTING point for a trainable bounded correction
+        source: C:/Users/AhrixMarin/Desktop/otus_program/studies/otus/outputs/cms_Joint/kernel_amplitude_calibration/amplitude_calibration.json
+        information_used: >-
+          detector resolution shape plus the J/psi and Z required widths; no
+          Upsilon information in the model, the loss or the selection
+
+comparison:
+  baseline_run: Run_H_kneeStdMEANOFF
+  controlled_change: >-
+    The noise-amplitude parameterisation only: the physics kernel becomes a
+    bounded floor, the head supplies a multiplicative correction of at most
+    1 +- eps = [0.5, 1.5], and the surviving head rows start non-zero so the
+    decode direction has a live gradient. Data, loss, schedule, stages and
+    selection are inherited unchanged.
+  not_claimed: >-
+    Does not claim eps = 0.5 is large enough, does not reopen the mean map, and
+    does not claim the learned correction is a detector calibration - it is
+    whatever the J/psi + Z marginal objective prefers inside the bound.

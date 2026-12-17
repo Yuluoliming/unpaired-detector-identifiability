@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "otus-fastsim"
+version = "0.0.1"
+description = "Fast simulation of the single-muon response for CMS 2012 open data (T5 engineering skeleton)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "scipy",
+    "torch",
+    "zuko",
+    "onnx",
+    "onnxruntime",
+    "uproot",
+    "awkward",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "matplotlib"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "data: tests that read the derived dataset (skipped when the data is not present)",
+    "onnx: tests that export or run the ONNX graph",
+]
+addopts = ["--strict-markers"]

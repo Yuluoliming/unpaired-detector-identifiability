@@ -1,0 +1,5 @@
+﻿import yaml,json
+q=yaml.safe_load(open('C:/Users/AhrixMarin/Desktop/otus_program/docs/dimuon_anchor/docs/paper_numbers/number_map.yaml',encoding='utf-8'))['quantities']
+ids=['roundtrip_bound','pair_pt_median','muon_pt_truth','muon_pt_rebuilt_high','median_anchor_err_pct','anchor_err_min_pct','anchor_err_max_pct','n_cells_usable','cond_npz_measured','forward_err_low_pct','forward_err_high_pct','network_only','mcnemar_p','withdrawn_family_advantage','sign_flip_p','injection_width_high','injection_width_rise_controlled','separate_toy_rise_pct','n_train_anchors','z_free_voigt_gauss_807','z_excess_vs_807_pct','z_model_over_data_min','z_model_over_data_max','z_withdrawn_ratio_low','z_withdrawn_ratio_high','z_rel_deconv_min','z_rel_deconv_max','z_voigt_min','z_voigt_max','theta0_b','b_pt_100_pct','pt_100','b_curvature_1p5_claim','ups2s_pdg_mass','z_pdg_mass','cm_pass_low','cm_bins_low','cm_rho_high','cm_amp_high_pct','cm_pass_high','cm_bound_pct','cm_shift_jpsi_mev','cm_bins_high','n_pairs','dataset_n_shards','dataset_size_gb']
+for i in ids:
+ print('##',i, json.dumps(q.get(i),ensure_ascii=False))

@@ -1,0 +1,10 @@
+import numpy as np, os
+base = np.load("C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/closure/chain_e_ups1s_nominal_nominal_nominal.npz")
+bkg  = np.load("C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/closure/chain_e_ups1s_ebkg.npz")
+print("base", {k: base[k].shape for k in base.files})
+print("bkg ", {k: bkg[k].shape for k in bkg.files})
+gb = np.concatenate([base["global_bin"], bkg["global_bin"]]).astype(np.int32)
+ei = np.concatenate([base["event_index"], bkg["event_index"]]).astype(np.int64)
+w  = np.concatenate([base["weight"], bkg["weight"]]).astype(np.float64)
+np.savez("C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/closure/chain_e_ups1s_ebkg_combined.npz", global_bin=gb, event_index=ei, weight=w, region=np.array("ups1s"))
+print("combined entries", gb.size, "sumw", float(w.sum()), "max ei", int(ei.max()))

@@ -1,0 +1,109 @@
+# Run H kneeStdMEANOFF - the mean map removed, the physics kernel is the response
+#
+# One controlled change versus cms_Joint_runH_kneeStd.yaml: model.disable_mean_map
+# = true, which pins the six mean-head rows of every decoder flow step to exactly
+# zero. Nothing else changes - same data, same loss (beta/lamb/tau = 1), same
+# stage schedule, same frozen kernel, same encoder.
+#
+# Why this arm exists (2026-10-13 diagnosis, read-only, no training:
+# C:/Users/AhrixMarin/Desktop/otus_program/studies/otus/outputs/cms_Joint/mean_map_flatness/DIAGNOSIS.md):
+#
+#   In the kneeStd chain the decoder noise amplitude is frozen to the fitted
+#   kernel (A2frozen -> freeze_noise_amplitude: true), so the DETERMINISTIC MEAN
+#   MAP is the only trainable decoder channel, and the only thing that fits it is
+#   the x-marginal term x_sim_loss, whose x and z batches are drawn INDEPENDENTLY
+#   (joint_trainer.py:311-324) and whose every component is a permutation-
+#   invariant quantile/OT functional (loss.py:1345).
+#
+#   A forward-hook ablation on the frozen stage-1 checkpoint measured what that
+#   costs (batch 8192, 20 realisations, 6000 paired Delphes events, 12 decodes
+#   each), labels per CLAUDE.md section 2:
+#
+#     J/psi  per-event mean-map error  20.78 -> 1.02 reference sigmas when the
+#            mean map is switched OFF, while the trained objective rises only
+#            3.7073 -> 4.2296 (+0.5222, 68.7 sigma, i.e. 38% of the learnable
+#            excess over the finite-sample floor 0.1218).
+#     J/psi  removing the first 90% of the map costs the same as removing all of
+#            it: shrink 0.9 gives 2.57 sigmas for +0.5135 and mean_off gives
+#            1.02 sigmas for +0.5222, so 10.6 sigmas of conditional error sit in
+#            a genuinely flat direction.
+#     J/psi  the objective's local sensitivity is 0.026-0.028 per sigma_ref,
+#            i.e. ~2% of its learnable excess per sigma of a 20-sigma error.
+#     Ups.   same shape: 10.12 -> 1.01 sigmas.
+#     Z      the opposite: zeroing the map costs +0.2219 (176% of its small
+#            learnable excess) and widens the decoded Z mass from 4.60 to
+#            5.47 GeV, so at the Z scale the map is doing legitimate work.
+#     J/psi  the mean map is NOT carrying the J/psi mass width (decoded robust
+#            half-width 0.1392 trained vs 0.1402 with the map off, reference
+#            0.1403); its effect is on the per-muon pT and tail marginals -
+#            lepton_pt_w1 +0.208, tail_w1 +0.214, pair_pt_w1 +0.305 when it is
+#            switched off.
+#
+#   Read together: the mean map is being *used* to match marginals, but the
+#   marginal constraint is so weak at the low-mass scale that a map with 20x the
+#   detector resolution in per-event conditional error is nearly free. This arm
+#   is the structural counterfactual: if the map is doing no work the marginal
+#   terms actually need at J/psi, an arm without it should train to essentially
+#   the same objective and a ~1 sigma conditional response.
+#
+# Pre-declared readout (fixed BEFORE the run; all in the same estimator as the
+# diagnosis, and the diagnosis's own numbers are the prediction):
+#   Primary, objective: the stage-1 best weighted objective (train) should land
+#     within ~0.6 of kneeStd's, i.e. the mean map's absence must not cost more
+#     than the measured +0.52 +/- 0.01 in J/psi and +0.22 in Z.
+#   Primary, physics: with the map off and the kernel on, the decoded J/psi
+#     within-z width must NOT collapse. The diagnosis predicts the mass width is
+#     kernel-borne, so the native decoded J/psi mass std must stay in the
+#     kneeStd band (35.19-35.71 MeV at stage1best) within +-3 MeV. A collapse
+#     below ~25 MeV means the map WAS carrying the mass width and the diagnosis
+#     is wrong.
+#   Secondary: x_reco_loss rises from ~0.343 to ~0.413 at J/psi (+0.07), because
+#     the cycle legitimately prefers a nonzero map on the encoder image.
+#   Falsifier: if the objective rises by >= 1.0 at J/psi, or the decoded J/psi
+#     width leaves the band, the mean map is doing work this diagnosis did not
+#     identify and the ablation story is refuted.
+#
+# Budget: 20 epochs, stage 1 only (~26 min at the recorded 79 s/epoch on the
+# local RTX 4080). Stage 2+ are the same experiment with noise on; they are
+# deliberately not run, because the question is whether the deterministic map is
+# needed at all and the stage-1 checkpoint is the one every transfer number in
+# the record is quoted from.
+#
+# DISCLOSURE. The ablation that motivates this arm is a read-only measurement on
+# the P1a Delphes pilot plus a forward hook on the frozen checkpoint. It changes
+# no existing artifact. The reference in that measurement is Delphes, not CMS.
+extends: cms_Joint_runH_kneeStd.yaml
+
+run_label: "Run H kneeStd MEANOFF - decoder mean map structurally disabled, kernel is the response"
+run_name: Run_H_kneeStdMEANOFF
+
+model:
+  disable_mean_map: true
+
+# Only stage 1 is run. It is the stage every transfer number in the record is
+# quoted from, it is the stage the diagnostic ablation was measured at, and
+# stages 2-3 fit the same three terms at the same weights (they only change the
+# noise multipliers), so they add GPU hours without adding a controlled
+# variable. They are switched off explicitly rather than by an epoch override so
+# the checkpoint's recorded stage schedule stays auditable.
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+comparison:
+  baseline_run: Run_H_kneeStd
+  controlled_change: >-
+    model.disable_mean_map = true: the six mean-head rows of every decoder flow
+    step are pinned to exactly zero, so the fitted physics kernel is the entire
+    response. Data, loss coefficients, stage schedule, kernel spec, encoder and
+    selection rule are inherited unchanged from Run_H_kneeStd.
+  not_claimed: >-
+    This arm does not claim the Z scale can do without a mean map (the diagnosis
+    says the opposite), does not claim the marginal objective is broken, and does
+    not claim CMS truth: the conditional-response reference is the paired
+    Delphes pilot.

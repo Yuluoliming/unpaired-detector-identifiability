@@ -1,0 +1,17 @@
+import json
+d=json.load(open('C:/Users/AhrixMarin/Desktop/otus_program/studies/dimuon_anchor/results/ml/seed40_covariance.json'))
+print('top keys', list(d.keys()))
+fa=d['fisher_analytic']; fn=d['fisher_npz']
+print('analytic source', fa['jacobian_source'])
+print('analytic err', fa['error_model'])
+print('analytic cond', fa['condition_numbers'])
+print('analytic worst16', {k:fa['worst16'][k] for k in ('stat_err_pct','seed_sys_pct','seed_over_stat','fisher_condition')})
+print('analytic best16', {k:fa['best16'][k] for k in ('stat_err_pct','seed_sys_pct','seed_over_stat')})
+print('npz worst16', {k:fn['worst16'][k] for k in ('stat_err_pct','seed_sys_pct','seed_over_stat')})
+print('npz cond', fn['condition_numbers'])
+print('corr lambda1', d['corr_spectrum']['lambda1_fraction'], 'PR', d['corr_spectrum']['participation_ratio'])
+print('cov lam1', d['covariance']['eigenvalue_fraction'][0])
+print('subspace_null', d['subspace_null'])
+print('marg analytic', fa['fisher_marginal_stat_theta0'])
+print('marg pct', [100*x/t for x,t in zip(fa['fisher_marginal_stat_theta0'],[0.009,3.3e-4,3.0e-4,1e-4])])
+print('marg npz', fn['fisher_marginal_stat_theta0'])

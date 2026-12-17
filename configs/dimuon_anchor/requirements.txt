@@ -1,0 +1,8 @@
+# Python 3.10.x; versions match the environment used for the delivered paper.
+numpy==1.23.5
+scipy==1.15.3
+torch==2.11.0
+matplotlib==3.10.9
+uproot==5.7.6
+awkward==2.13.0
+PyMuPDF==1.28.2

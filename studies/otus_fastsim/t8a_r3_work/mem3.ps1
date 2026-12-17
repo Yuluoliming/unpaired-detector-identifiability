@@ -1,0 +1,2 @@
+$c = Get-Counter '\Memory\Committed Bytes','\Memory\Commit Limit','\Memory\Available MBytes','\Memory\Pool Paged Bytes','\Memory\Pool Nonpaged Bytes' -ErrorAction Stop
+foreach ($s in $c.CounterSamples) { '{0} = {1}' -f $s.Path, [math]::Round($s.CookedValue/1GB,2) }

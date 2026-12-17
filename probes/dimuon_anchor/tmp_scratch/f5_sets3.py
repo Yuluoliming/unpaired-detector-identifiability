@@ -1,0 +1,10 @@
+import json
+d=json.load(open('C:/Users/AhrixMarin/Desktop/otus_program/studies/dimuon_anchor/results/ml/binning_sensitivity.json'))
+print('skipped',d['skipped'])
+print('rows',[(r['ieta'],r['ipt']) for r in d['rows']])
+d=json.load(open('C:/Users/AhrixMarin/Desktop/otus_program/studies/dimuon_anchor/results/ml/seed40_covariance_19cell.json'))
+print('meta',json.dumps(d['meta'],indent=1))
+print('passdist',json.dumps(d['pass_distribution'],indent=1))
+d=json.load(open('C:/Users/AhrixMarin/Desktop/otus_program/studies/dimuon_anchor/results/ml/analytic_jacobian.json'))
+print('fisher keys',list(d['fisher'].keys()))
+print('all20',json.dumps(d['all20'],indent=1)[:1500])

@@ -1,0 +1,109 @@
+# Run_H_kneeAmpScore - the log score ON TOP OF the physical form, with the
+# decoder fully live and no hand-entered amplitude.
+#
+# THE QUESTION THIS ARM ANSWERS (goal 2026-10-14). Which mechanism makes the
+# response constrain itself, rather than my typing an anchor in? Three were
+# proposed: a width anchor, a conditional discriminator, and a proper scoring
+# rule. This arm isolates the third.
+#
+# WHY IT IS NOT A REPEAT OF Run_H_SR. That arm (C:/Users/AhrixMarin/Desktop/otus_program/configs/otus/configs_joint/cms_Joint_runH_scoringRule.yaml,
+# verdict in C:/Users/AhrixMarin/Desktop/otus_program/studies/otus/outputs/cms_Joint/Run_H_SR/VERDICT.md) already ran the Gaussian log
+# score at kappa = 0.004 for 180 epochs and REFUTED it:
+#   * the learned decoder sigma collapsed (0.0025 -> 0.0010, tail 0.00081 -> 0.00016);
+#   * the score sat pinned at 91.5 from epoch 1 to 180, i.e. ON its relative floor,
+#     carrying no gradient toward the spread;
+#   * the physics readout was byte-identical to the baseline only because
+#     `sigma = max(learned, kernel)` let the kernel hide the collapse.
+# The verdict's own conclusion: "Adding a proper scoring rule to this architecture,
+# with this mean-map capacity, at any weight: the term's gradient points to collapse".
+#
+# THREE THINGS ARE DIFFERENT HERE, and they are exactly what that verdict said must
+# change before a scoring rule could work:
+#
+# 1. **The amplitude is multiplicative and BOUNDED, not clamped.**
+#    `core_sigma = physics_floor * (1 + eps * tanh(head))`, eps = 0.5, so the
+#    response can never be narrower than half the physics floor. Run_H_SR's
+#    `max(learned, kernel)` let the learned path collapse to zero *underneath*
+#    the kernel, which is what made the score flat. Here the collapse direction
+#    is bounded away from zero by construction, so the score is not automatically
+#    at its floor.
+# 2. **The mean map is STRIPPED, not present.** Run_H_SR's stated cause was that
+#    an 830k-parameter mean map could interpolate its own 2048-event batch
+#    (`mu = x`) leaving only `log sigma`, which every proper rule minimises at
+#    `sigma -> 0`. With the mean rows removed there is no `mu = x` route.
+# 3. **The kernel is a floor with a live multiplier**, so the score's gradient
+#    reaches the trunk through the multiplier instead of being absorbed.
+#
+# WHAT IS STILL NOT FIXED, stated before the run. Run_H_SR's final mechanism
+# note was that with the kernel already saturating the marginal width, the mean
+# map's spread is a *residual* the score penalises as error, so the score
+# prefers contraction regardless of the amplitude channel. Stripping the mean map
+# removes that particular residual, but an analogous one may exist inside the
+# multiplicative factor. If the amplitude walks to 0.5 (the lower bound) instead
+# of to ~1.0, that is this failure mode returning and the answer is that the
+# scoring rule does not work here either.
+#
+# INFORMATION DISCIPLINE. The score is evaluated at each event's own realised x
+# against decodes of its own z. In unpaired training the z and x batches are
+# drawn independently (verified: joint_trainer trains on independent samples), so
+# this scores a z against an UNRELATED x - which is the unpaired setting and is
+# why the term cannot simply read off the conditional spread. Upsilon is not
+# opened by training, tuning or selection.
+#
+# Pre-declared readout (fixed BEFORE the run):
+#   Primary (the goal's question): does the score term move the amplitude toward
+#     1.0 without a hand-entered anchor? Measure the effective factor
+#     `1 + eps*tanh(head)` per flow step on the Upsilon prior.
+#     PASS: median in [0.95, 1.15] AND per-event p16-p84 spread < 0.10.
+#     FAIL-COLLAPSE: median <= 0.55 (walked to the lower bound) - the Run_H_SR
+#     failure mode, now in the bounded parameterisation.
+#   Secondary: the component-resolved 1S peak sigma ratio in [0.95, 1.05]
+#     (the shipped hand-calibrated 1.10 reads 0.995-1.007, so a self-constrained
+#     arm that also lands there is the target result).
+#   Regression: J/psi within-z ratio must stay inside (0.8, 1.25); the shipped
+#     frozen arm reads 0.754-0.830.
+#   Mechanism: the score must NOT be pinned on a floor across epochs - its
+#     per-epoch value must move. Run_H_SR's was 91.5 for all 180 epochs.
+#   Falsifier: if the score moves and the amplitude still walks to the bound, no
+#     choice of kappa helps and the scoring-rule path is closed for good.
+#
+# Budget: 20 epochs, stage 1 only. Baseline epoch time 79 s, and the score adds
+# two decodes of a 2048-event subset per region per step.
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpScore - log score on a bounded multiplicative amplitude, mean stripped"
+run_name: Run_H_kneeAmpScore
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+    kappa: 0.004
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+scoring_rule:
+  kind: gaussian_log
+  draws: 2
+  score_batch: 2048
+  scale_floor: 0.1
+
+comparison:
+  baseline_run: Run_H_kneeAmpTrain
+  controlled_change: >-
+    One variable versus Run_H_kneeAmpTrain: the stage declares kappa = 0.004, so
+    the strictly proper Gaussian log score on the decoded conditional enters the
+    training loss. The bounded multiplicative amplitude, the stripped mean map,
+    the kernel tables, the data, the schedule and the selection rule are inherited
+    unchanged.
+  not_claimed: >-
+    Does not claim the amplitude is learnable. Run_H_SR refuted that for the
+    clamped parameterisation; this arm tests whether the BOUNDED multiplicative
+    form plus a stripped mean map changes the verdict. It also does not claim
+    kappa = 0.004 is well matched to this parameterisation - the score magnitude
+    depends on the scale floor, and the smoke run records both so the choice is
+    auditable.

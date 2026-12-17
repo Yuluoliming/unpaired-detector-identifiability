@@ -1,0 +1,64 @@
+# Run_H_kneeAmpScoreIntrinsic - the energy score in units where it can see.
+#
+# RESULT (2026-10-14, round 7): THIS ARM IS UNUSABLE BY CONSTRUCTION, AND THAT IS
+# THE FINDING. Kept in the repo as the record of why, so the scale question is not
+# reopened a fifth time.
+#
+# The change worked exactly as intended: with `scale_floor_reference: intrinsic`
+# the clamp no longer saturates a GeV-scale floor, and the model's own scale sits
+# ON the floor (implied sigma 4.25e-5 against a floor of 5e-5). The term is no
+# longer inert. It is instead 2.77e8:
+#
+#     epoch 1   jpsi score 2.773e8   weighted 1.109e6
+#     epoch 10  jpsi score 2.335e8   weighted 9.34e5
+#
+# A weighted contribution of order 1e6 against a total loss of order 1 - the term
+# dominates every other objective by six orders of magnitude. Back-solving the
+# score, `0.5 r^2/sigma^2 ~ 2.8e8` at sigma 4.25e-5 requires an O(1) residual in
+# standardised units. That is exactly what an UNPAIRED score must give: `x_true`
+# and `x_draws` come from independent batches, so the decoded x cannot predict the
+# observed x event by event.
+#
+# So the mechanism has TWO failure modes and no setting between them:
+#   * floor 0.05 (the old arm): saturates -> the term is an additive constant and
+#     reads 93.7 regardless of the amplitude (section 1.56);
+#   * floor in intrinsic units (this arm): the sigma collapses to the model's own
+#     resolution -> 0.5 r^2 sigma^-2 with r = O(1) -> 1e8 (this section).
+# The score is not mis-scaled. **It is being evaluated against a per-event
+# observation it cannot predict**, which is the identifiability limit
+# `docs/non_identifiability_2026-10-04.md` proves for pooled distances, now
+# measured directly.
+#
+# The run was stopped after 10 epochs because the term dominated the objective and
+# no conclusion about the response could survive it.
+#
+# Original intent, retained for the record: sections 1.55-1.56 diagnosed the
+# scoring rule as inert because `energy_score_loss` divides draws and targets by
+# the TARGET SAMPLE's per-coordinate spread, which is GeV-scale for a 4-vector's
+# momentum and energy columns, while the decoder's injected sigma is sub-GeV. The
+# model's sigma lands at ~5e-5 against a configured floor of 0.05, so `clamp_min`
+# saturates. Round 2 promised a re-test once the floor could be expressed in
+# intrinsic units; this arm delivers it.
+extends: ../cms_Joint_runH_kneeAmpScore.yaml
+
+run_label: "Run H kneeAmpScoreIntrinsic - energy score with the floor in intrinsic units"
+run_name: Run_H_kneeAmpScoreIntrinsic
+
+scoring_rule:
+  kind: gaussian_log
+  draws: 2
+  score_batch: 2048
+  scale_floor: 5.0e-5
+  scale_floor_reference: intrinsic
+
+comparison:
+  baseline_run: Run_H_kneeAmpScore
+  controlled_change: >-
+    scoring_rule.scale_floor_reference switches from the default 'target' to
+    'intrinsic', so the floor is expressed in the units the score lives in rather
+    than as a fraction of the GeV-scale target spread. Nothing else changes.
+  not_claimed: >-
+    UNUSABLE BY CONSTRUCTION - see the header. The score exploded to 2.8e8 (a
+    weighted contribution of 1e6 against a total loss of order 1) because an
+    unpaired per-event score is evaluated against an observation the model cannot
+    predict. Reported as the mechanism's termination, not as an arm.

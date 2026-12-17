@@ -1,0 +1,16 @@
+# Run H kneeAmpTrain seed replication - s2 of 5
+#
+# ONE controlled change versus cms_Joint_runH_kneeAmpTrain.yaml: the training
+# seed (2). Data, loss, schedule, model, epochs, kernel spec, checkpoint
+# selection and preprocessing are inherited unchanged.
+#
+# Pre-declared read and success/failure rule: see
+# C:/Users/AhrixMarin/Desktop/otus_program/configs/otus/configs_joint/cms_Joint_runH_kneeAmpTrain_s1.yaml and
+# C:/Users/AhrixMarin/Desktop/otus_program/docs/otus/docs/known_k_information_plan_2026-10-17.md section 3 Q4.
+# Parent seed inherited from cms_Joint_runA.yaml: 1701 (source-verified in
+# C:/Users/AhrixMarin/Desktop/otus_program/studies/otus/outputs/cms_Joint/Run_H_kneeAmpTrain/config.resolved.json).
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpTrain - seed replication s2/5 (decoder kernel amplitude trainable)"
+run_name: Run_H_kneeAmpTrain_s2
+seed: 2

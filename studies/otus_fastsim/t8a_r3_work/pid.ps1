@@ -1,0 +1,1 @@
+Get-Process -Id 112396 -ErrorAction SilentlyContinue | ForEach-Object { 'cpu_s {0:N1} ws_MB {1:N0}' -f $_.CPU, ($_.WorkingSet64/1MB) }

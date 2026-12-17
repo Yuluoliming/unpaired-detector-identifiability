@@ -1,0 +1,88 @@
+# Run H kneeStdLEARNED3 - the structured mean map's THREE numbers are trained
+#
+# The question (2026-10-13). STRUCT2 showed that a fixed, paired-fitted 3-number
+# per-|eta| table for the decoder's mean map is indistinguishable from no mean
+# map at all on every conditional axis (bench bias -0.0092 against +0.0156
+# sigma_ref; 1S resolution 0.906x the CMS fit; purity shift -0.003). Those three
+# numbers were FITTED ON PAIRED DELPHES DATA. This arm asks whether the unpaired
+# marginal objective can find them by itself.
+#
+# Why this is the decisive question. If it can, then the calibration bill for the
+# forward response is **zero paired events**: the form is supplied by physics, the
+# three numbers by the data's own marginals, and the "0 % pairing is not
+# identifiable" result becomes "what is not identifiable is 840k parameters, not
+# three". If it cannot, the three numbers must come from paired data and the
+# information budget has a hard floor of one paired sample.
+#
+# Controlled change versus STRUCT2: `mean_mode: structured_decoder_learned`, which
+# registers the three per-|eta| numbers as a single `nn.Parameter` SHARED by the
+# decoder (which adds it) and the encoder (which subtracts it). One gradient
+# update therefore moves both maps together and the composition stays the identity
+# to first order. Everything else is inherited: the kernel, the loss, the
+# schedule, the data, the selection rule. The mean rows of the decoder's head stay
+# pinned to zero (the head is not the mean map in this arm); the encoder's head is
+# free, as in STRUCT2.
+#
+# Initialisation is the paired-fitted value, so a failure is "training did not
+# MOVE the numbers", not "the numbers were unreachable from a bad start". The
+# reference run for the paired-fitted value is Run_H_kneeStdSTRUCT2.
+#
+# Pre-declared readout (fixed BEFORE the run):
+#   Primary: the three trained numbers must land within ~3x the paired-fitted
+#     magnitudes, i.e. |c| <= ~2.1e-3 per bin, and the paired bench conditional
+#     bias must stay inside 0.10 sigma_ref at J/psi, Z and Upsilon.
+#   Primary: the component-resolved 1S resolution ratio must stay at 0.90-0.95 of
+#     the CMS fitted sigma (STRUCT2 gives 0.906) and the purity shift inside
+#     +-0.005.
+#   Mechanism: the in-domain stage-1 train loss at epoch 20 must be within +-0.15
+#     of STRUCT2's 2.27403. A LOWER loss with a large table means the objective
+#     found marginal work for the mean map to do; a table pinned near zero means
+#     it found none.
+#   Falsifier: if the bench bias leaves tolerance, the marginal objective cannot
+#     identify the three numbers and paired calibration is required.
+#
+# Budget: 20 epochs, stage 1 only (~27 min at 79 s/epoch). Stages 2-3 disabled,
+# same reason as MEANOFF/STRUCT2.
+extends: cms_Joint_runH_kneeStd.yaml
+
+run_label: "Run H kneeStd LEARNED3 - the structured mean map's three numbers trained by the marginal objective"
+run_name: Run_H_kneeStdLEARNED3
+
+model:
+  mean_mode: structured_decoder_learned
+  mean_eta_edges: [0.0, 0.5, 1.5, 2.4]
+  # Initialisation: the paired-fitted three numbers. They are a Parameter, so
+  # training may move them; the FORM (one number per |eta| bin, shared by both
+  # muons, zero on the face coordinates) is fixed.
+  mean_table:
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+  encoder_noise_overrides:
+    # The encoder keeps its learned mean head; only the shared three-number table
+    # is added to it (with the opposite sign), so the composition is the identity.
+    mean_mode: neural
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+comparison:
+  baseline_run: Run_H_kneeStdSTRUCT2
+  controlled_change: >-
+    model.mean_mode: structured_decoder_learned: the three per-|eta| numbers of the
+    structured decoder mean map become a single shared nn.Parameter instead of a
+    frozen paired-fitted constant. Kernel, loss, schedule, data, selection and the
+    encoder's learned mean head are inherited unchanged.
+  not_claimed: >-
+    Does not claim the three numbers are optimal, does not claim the J/psi width is
+    calibrated (still no independent truth at that scale), and does not touch the
+    encoder's ability to invert.

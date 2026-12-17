@@ -1,0 +1,19 @@
+name: dimuon-anchor
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10.0
+  - numpy=1.23.5
+  - scipy=1.15.3
+  - pandas
+  - matplotlib=3.10.9
+  - pyyaml=6.0.3
+  - pytest<9
+  - pip
+  - pip:
+      - torch==2.11.0
+      - uproot==5.7.6
+      - awkward==2.13.0
+      # keep onnx/onnxruntime below the releases that require numpy>=2
+      - onnx==1.17.0
+      - onnxruntime==1.19.2

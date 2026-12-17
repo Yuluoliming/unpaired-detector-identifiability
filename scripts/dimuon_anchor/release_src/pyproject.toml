@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dimuon-anchor"
+version = "0.0.0"  # to be decided by the authors
+description = "Detector-response model, pseudo-experiment closure and figure/table production for the anchor-calibrated dimuon analysis"
+readme = "README.md"
+requires-python = ">=3.10"
+# license: to be decided by the authors; see LICENSE
+dependencies = [
+    "numpy>=1.23,<2",
+    "scipy>=1.9",
+    "torch>=2.0",
+    "uproot>=5",
+    "awkward>=2",
+    "matplotlib>=3.6",
+    "PyYAML>=6",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+# pytest 9 crashes on CPython 3.10.0 (NodeId dataclass slots); keep the 8.x line
+dev = ["pytest>=7,<9", "nbconvert>=7", "nbformat", "jupyter"]
+onnx = ["onnx>=1.14,<1.18", "onnxruntime>=1.16,<1.20"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: full reproductions that take minutes (deselect with '-m \"not slow\"')",
+]

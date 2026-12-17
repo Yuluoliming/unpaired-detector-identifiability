@@ -1,0 +1,1 @@
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ForEach-Object { '{0} ws_MB={1} {2}' -f $_.ProcessId, [math]::Round($_.WorkingSetSize/1MB,0), ($_.CommandLine -replace '\s+',' ').Substring(0,[Math]::Min(150,$_.CommandLine.Length)) }

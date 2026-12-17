@@ -1,0 +1,81 @@
+# Run_H_kneeAmpStd180 - the STRIPPED corner at full schedule, the pair partner of
+# cms_Joint_runH_kneeAmpMeanOn.yaml.
+#
+# THE 2x2 THIS COMPLETES. The widening evidence (section 1.65) rests on two arms
+# that differ in three things at once, so neither the mean map nor the schedule is
+# isolated. The four corners:
+#
+#   arm                        mean map   amplitude       schedule   peak/CMS
+#   Run_H_kneeAmpTrain         STRIPPED   trainable        20 ep      0.788
+#   Run_H_kneeAmpMeanOn        PRESENT    trainable       180 ep      (this pair)
+#   Run_H_kneeStd              PRESENT    frozen          180 ep      1.244
+#   Run_H_kneeAmpStd180        STRIPPED   trainable       180 ep      (HERE)
+#
+# `MeanOn` versus `Std180` isolates the MEAN MAP with the schedule and the
+# amplitude parameterisation held fixed. That comparison is the one the project has
+# never had, and it is what decides whether the narrowing of sections 1.58-1.62 is
+# a property of the objective or a consequence of stripping the mean map to fix the
+# 2026-10-14 decoder gradient defect.
+#
+# `MeanOn` versus `Std180` also brackets the third corner: `kneeStd` differs from
+# both by having `freeze_noise_amplitude: true`, which is why its 1.244 cannot be
+# attributed to the mean map alone.
+#
+# ONE CONTROLLED CHANGE versus cms_Joint_runH_kneeAmpMeanOn.yaml: the mean map is
+# disabled. Everything else - the bounded multiplicative amplitude, the kernel
+# tables, the data, the 180-epoch three-stage schedule, the selection rule - is
+# identical.
+#
+# BUDGET, and this matters because a full 180-epoch pair is about 9 h. The
+# pre-declared READ at 60 epochs, written down BEFORE launching: the two arms are
+# compared on the component-resolved 1S peak as soon as both pass 60 epochs, which
+# is one third of the schedule and already spans stage 1 and into stage 2. A gap
+# there settles the mean-map question; if the two arms are indistinguishable at 60,
+# the answer is that the mean map is not the channel and the remaining schedule is
+# spent confirming it.
+#
+# Pre-declared readout (same footing as the pair partner):
+#   Primary: the component-resolved 1S peak sigma ratio. Against `MeanOn`'s value
+#     at the same epoch, a difference larger than the fit uncertainty means the
+#     mean map drives the width.
+#   Secondary: the injected per-muon sigma and the implied factor
+#     K = peak / injected. The stripped family sits near K = 6.6, `kneeStd` near 9.1.
+#   Diagnostic: `inactive_parameter_tensors` must be empty.
+#
+# Budget: 180 epochs, three stages (~4.5 h).
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpStd180 - mean map STRIPPED, trainable amplitude, full 180-epoch schedule"
+run_name: Run_H_kneeAmpStd180
+
+model:
+  mean_mode: neural
+  disable_mean_map: true
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+  - name: runH_stage2_stochastic_core
+    enabled: true
+    epochs: 80
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+  - name: runH_stage3_stochastic_tail
+    enabled: true
+    epochs: 80
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.5
+
+comparison:
+  baseline_run: Run_H_kneeAmpMeanOn
+  controlled_change: >-
+    The mean map is stripped (disable_mean_map true) where the pair partner keeps
+    it. The schedule, the amplitude parameterisation and the data are identical,
+    so the difference between the two arms is the mean map alone.
+  not_claimed: >-
+    Does not claim the mean map is the only widening channel, because `kneeStd`
+    differs from both arms by having a frozen amplitude as well. That third corner
+    is measured separately rather than inferred here.

@@ -1,0 +1,44 @@
+# Example map for the T5 skeleton: three quantities recomputed from T3 artefacts.
+# Paths are relative to the project root (the parent of repo/).
+quantities:
+  V6_zpeak_data_minus_mc:
+    category: number
+    description: "V6: data minus simulation median of the dimuon peak position (GeV), all classes"
+    source:
+      kind: json
+      file: C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/V6_zpeak_data_vs_mc.json
+      path: [classes, all, diff]
+  V5_pair_pearson:
+    category: number
+    description: "V5: Pearson correlation of the pair observables, all categories"
+    source:
+      kind: json
+      file: C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/V5_pair_correlation.json
+      path: [categories, all, pearson]
+  V7_train_rows:
+    category: number
+    description: "V7: number of rows in the train split of the derived dataset"
+    source:
+      kind: json
+      file: D:/otus_program_data/otus_fastsim/datasets/sim12353_muons_v0/golden_values.json
+      path: [n_rows, train]
+
+occurrences:
+  - quantity: V6_zpeak_data_minus_mc
+    anchor: "The data-to-simulation difference of the dimuon peak position is $-0.140$ GeV."
+    text: "-0.140"
+    nth: 1
+    round: auto
+    section: fixture
+  - quantity: V5_pair_pearson
+    anchor: "The pair-correlation coefficient in the same category is $-0.00046$."
+    text: "-0.00046"
+    nth: 1
+    round: auto
+    section: fixture
+  - quantity: V7_train_rows
+    anchor: "The training split of the derived dataset has $12253199$ rows."
+    text: "12253199"
+    nth: 1
+    round: auto
+    section: fixture

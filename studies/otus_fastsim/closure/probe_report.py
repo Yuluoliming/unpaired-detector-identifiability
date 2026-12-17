@@ -1,0 +1,13 @@
+import io,sys
+sys.stdout.reconfigure(encoding="utf-8")
+t=io.open("C:/Users/AhrixMarin/Desktop/otus_program/docs/otus_fastsim/docs/T8a_REPORT.md",encoding="utf-8").read()
+print(len(t))
+i=t.find("## 0 ")
+print("=== 0..2500 ===")
+print(t[i:i+1200])
+j=t.find("## 7 ")
+print("=== 7 placeholder ===")
+print(t[j:j+900])
+k=t.find("## 9 ")
+print("=== 9.. ===")
+print(t[k:])

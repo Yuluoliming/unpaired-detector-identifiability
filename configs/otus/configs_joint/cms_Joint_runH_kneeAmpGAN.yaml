@@ -1,0 +1,105 @@
+# Run_H_kneeAmpGAN - the conditional discriminator, the one mechanism of the three
+# that does not rest on a scalar moment of the response.
+#
+# WHY THIS AND NOT A FIFTH ANCHOR. Four rounds of this goal (sections 1.58-1.60)
+# constrained scalar functionals of the injected amplitude - first the per-event
+# MEAN, then the batch RMS - and each time the delivered 1S peak tracked a
+# different statistic than the one being constrained:
+#
+#     arm                     statistic constrained   peak / CMS
+#     hand-calibrated kernel  (external calibration)      0.995  correct
+#     anchor, mean functional per-event mean              1.392  too wide
+#     anchor, RMS functional  batch RMS                   0.758  too narrow
+#
+# The measured conclusion was that the peak obeys the whole per-event amplitude
+# DISTRIBUTION rather than a moment of it. A discriminator is the instrument for a
+# distribution, and it is the only one of the three proposed mechanisms that does
+# not reduce the response to a scalar.
+#
+# WHY IT IS NOT COVERED BY THE NON-IDENTIFIABILITY RESULT.
+# C:/Users/AhrixMarin/Desktop/otus_program/docs/otus/docs/non_identifiability_2026-10-04.md proves that a POOLED distance between the
+# decoded and observed x is invariant under remixing the deterministic and
+# stochastic parts of the response. A discriminator that scores the PAIR (z, x)
+# can condition on z, so it is not a pooled distance and the proof does not apply
+# to it. That is the structural reason to expect it to see what the marginals
+# cannot.
+#
+# HOW BOTH CLASSES ARE BUILT WITHOUT PAIRED DATA. Training already draws z and x
+# as independent batches, verified in `joint_trainer.train_joint_epoch`. From
+# those two:
+#
+#     positive   (z_i, D(z_i))        the model's own consistent pair
+#     negative   (z_i, x_{i+1})       a SHIFTED pairing, so every negative is
+#                                     genuinely mismatched rather than a sample
+#                                     from the same law
+#
+# Both marginals in x agree up to the model's own error, so what separates the
+# classes is the CONDITIONAL consistency. No paired event enters: the labels come
+# from the pairing the model itself constructs.
+#
+# NAMING, CORRECTED 2026-10-15. This arm is a DEPENDENCY CONTRAST, not a conditional
+# GAN, and its result may not be cited as evidence about conditional structure.
+# The optimal critic of the objective below is a function of the MARGINAL pair
+# (q(z), p(z)): substituting x2 = x cancels the conditional and leaves q(z)/p(z).
+# Every arm's decoded sigma_1S differs from the CMS value by a factor in
+# [0.73, 1.72] (measured per arm, `upsilon_component_response.json`; this arm sits at
+# 0.729), so a marginal-only critic has substantial separating power and the observed
+# accuracy band does not distinguish it from a conditional signal.
+#
+# Pre-declared readout, and the one that decides everything:
+#   GATE: `discriminator_accuracy` sitting inside (0.5, 0.95) rules out the two
+#     degenerate ends - a memorising critic and a critic that learned nothing - but it
+#     does NOT rule in the middle, because a marginal-only shortcut also lands in that
+#     band. Passing the gate is therefore necessary and not sufficient, and the arm was
+#     reported as passing more than it should have been.
+#   Primary: the component-resolved 1S peak sigma ratio in [0.95, 1.05]
+#     (reference: hand-calibrated 0.995; mean-functional anchor 1.392; RMS
+#     anchor 0.758).
+#   Regression: J/psi within-z ratio inside (0.8, 1.25).
+#   Width check: the effective factor `1 + eps*tanh(head)` per flow step must have
+#     per-event p16-p84 spread < 0.10, otherwise the response is being reshaped
+#     per event (memory 1.49).
+#
+# ONE CONTROLLED CHANGE versus cms_Joint_runH_kneeAmpTrain.yaml: the stage
+# declares `discriminator_weight > 0` and the config carries a `discriminator`
+# block. The bounded multiplicative amplitude, the stripped mean map, the kernel
+# tables, the data, the schedule and the selection rule are inherited.
+#
+# Budget: 20 epochs, stage 1 only. The critic adds one small MLP forward and
+# backward per step, so the epoch time should rise well under 50 %.
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpGAN - conditional discriminator on the (z, x) pair, no scalar moment"
+run_name: Run_H_kneeAmpGAN
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+    discriminator_weight: 1.0
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+discriminator:
+  hidden: 64
+  depth: 2
+  lr: 0.0002
+
+comparison:
+  baseline_run: Run_H_kneeAmpTrain
+  controlled_change: >-
+    The stage declares discriminator_weight = 1.0, so a conditional discriminator
+    on the (z, x) pair enters the adversarial loss. Every other field is
+    inherited.
+  not_claimed: >-
+    Does not claim the discriminator found the conditional rather than the marginal
+    difference between the two classes. Corrected 2026-10-15: the marginal difference
+    is always available (this arm's decoded 1S width is 0.729 of CMS), so the arm is a
+    dependency contrast and passing its accuracy gate is necessary, not sufficient.
+    Does not claim weight 1.0 is the right balance between the adversarial and
+    the marginal terms. Does not claim the 24-39 % peak errors of rounds 3-4 are
+    explained by the functional choice alone.

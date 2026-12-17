@@ -1,0 +1,90 @@
+# Run_H_kneeAmpAnchor - the self-derived width anchor, no hand-entered target.
+#
+# THE GOAL THIS SERVES (2026-10-14). Find which mechanism makes the response
+# constrain ITSELF, with a physical derivation rather than a number someone types
+# in. Round 2 established that the anchor's target can be built entirely from
+# measurements, and that it must be per-region because the requirement spreads
+# 4.11x across the three scales while the kernel's amplitude law supplies only
+# 1.29x (memory 1.57).
+#
+# THE TARGET, with nothing entered by hand:
+#
+#     sigma_l_required(region) = within_std(region) / (mass(region) * G)
+#
+#   within_std  the project's own MEASURED per-event decoded-mass width for that
+#               region (response_scorecard / noise_budget);
+#   G           the kinematic factor relating a per-muon log-pT resolution to a
+#               pair-mass resolution, MEASURED on the paired bench:
+#               J/psi 0.6990, Upsilon 0.7119 -> G = 0.705 +- 0.007;
+#   mass        the resonance mass.
+#
+# giving J/psi 0.010898, Z 0.044832, Upsilon(1S) 0.012649.
+#
+# THE LOSS is `mean( (log injected_sigma - log target)^2 )` over the two log-pT
+# coordinates, evaluated on the batch the rest of the loss is already using (the
+# flow step caches its own inputs, so there is no second forward pass).
+#
+# ONE CONTROLLED CHANGE versus cms_Joint_runH_kneeAmpTrain.yaml: the stage
+# declares `width_anchor_weight > 0`. The bounded multiplicative amplitude, the
+# stripped mean map, the kernel tables, the data, the schedule and the selection
+# rule are inherited unchanged.
+#
+# WHY NOT ALSO SWITCH ON THE SCORING RULE HERE. Round 2 measured that the score's
+# relative floor sits 169x above the model's actual sigma, so the term is inert
+# until the floor is expressed in intrinsic units - which is what this anchor
+# supplies. Adding both at once would confound "did the anchor work" with "did
+# the rescored term start working". This arm isolates the anchor; the score is
+# the next arm, with the floor derived from the same construction.
+#
+# WHAT THE FIRED-UP HYPOTHESIS PREDICTS. At initialisation the decoder injects
+# 0.012768 (J/psi) and 0.010014 (Upsilon) per muon, against targets 0.010898 and
+# 0.012649, i.e. ratios 1.17 and 0.79. The anchor's gradient pushes BOTH toward
+# 1.0, which no single global scale can do. If the ratios converge toward 1.0 in
+# both regions simultaneously, the anchor is working and the per-region structure
+# is doing the job the global constant could not.
+#
+# Pre-declared readout (fixed BEFORE the run):
+#   Primary: `width_anchor_ratio` in history.json must move toward 1.0 in BOTH
+#     regions. Initial values 1.1715 (J/psi) and 0.7917 (Upsilon).
+#     PASS: both within [0.90, 1.10] by the final epoch.
+#     PARTIAL: both move toward 1.0 but do not reach the band - the gradient is
+#       right and the weight is too small.
+#     FAIL: either ratio moves AWAY from 1.0, or the J/psi and Upsilon ratios
+#       move in lockstep (which would mean the anchor is behaving like a global
+#       scale, i.e. the per-region structure is not reaching the model).
+#   Regression: J/psi within-z ratio inside (0.8, 1.25) (the shipped frozen arm
+#     reads 0.754-0.830).
+#   Component-resolved 1S peak sigma ratio in [0.95, 1.05] via
+#     C:/Users/AhrixMarin/Desktop/otus_program/scripts/otus/scripts_joint/upsilon_component_response_test.py - report-only here,
+#     because the anchor has no Upsilon information in it at all and this is the
+#     first arm where Upsilon is a genuine out-of-sample target for the width.
+#
+# Budget: 20 epochs, stage 1 only (~30 min).
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpAnchor - self-derived per-region width anchor, no hand-entered target"
+run_name: Run_H_kneeAmpAnchor
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+    width_anchor_weight: 1.0
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+comparison:
+  baseline_run: Run_H_kneeAmpTrain
+  controlled_change: >-
+    The stage declares width_anchor_weight = 1.0, so the self-derived, per-region
+    width anchor enters the training loss. Every other field is inherited.
+  not_claimed: >-
+    Does not claim the weight 1.0 is optimal - the raw deviation is reported in
+    history.json so the contribution can be judged against the other terms. Does
+    not claim the derived target is exact: G is measured to 1.8 % between J/psi
+    and Upsilon, and the Z target inherits the E-versus-F estimator ambiguity of
+    26 % recorded in section 1.52.

@@ -1,0 +1,22 @@
+import json
+p = r"D:\otus_program_data\otus_fastsim\artifacts\b0_gauss_params_v1.json"
+d = json.load(open(p, encoding="utf-8"))
+print("top keys:", list(d))
+for k in ("model_id","params_version","schema_version","created_at_utc","git_commit","dataset","dataset_manifest_sha256","dataset_golden_values_sha256"):
+    print(k, "=", d.get(k))
+print("cut:", json.dumps(d["cut"]))
+print("grid:", json.dumps(d["grid"], indent=1)[:1500])
+print("components:", d["components"])
+print("merge_rule keys:", list(d["merge_rule"]))
+print("merge_rule.min_events:", d["merge_rule"].get("min_events"))
+print("merge_rule.n_merges:", d["merge_rule"].get("n_merges"))
+print("merge_rule.description:", d["merge_rule"].get("description"))
+print("group0:", json.dumps(d["merge_rule"].get("groups", [])[:2]))
+print("sampling:", json.dumps(d["sampling"]))
+print("seeds:", json.dumps(d.get("seeds")))
+print("notes:", d.get("notes"))
+print("cell0:", json.dumps(d["cells"][0]))
+print("cell20:", json.dumps(d["cells"][20]))
+print("cell22:", json.dumps(d["cells"][22]))
+print("outside:", json.dumps(d["outside"]))
+print("n cells:", len(d["cells"]))

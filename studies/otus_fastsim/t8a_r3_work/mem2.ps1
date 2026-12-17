@@ -1,0 +1,2 @@
+$rows = Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' } | Sort-Object PageFileBytes -Descending | Select-Object -First 12
+foreach ($r in $rows) { '{0,-28} pid={1,-7} commit_GB={2}' -f $r.Name, $r.IDProcess, [math]::Round($r.PageFileBytes/1GB,2) }

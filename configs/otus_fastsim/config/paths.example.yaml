@@ -1,0 +1,4 @@
+# Copy to config/paths.yaml (ignored by git) or point OTUS_FASTSIM_CONFIG at this file.
+# The dataset root is the directory that contains the derived datasets, e.g.
+# <project>/work/datasets.
+datasets_root: /path/to/otus_fastsim/work/datasets

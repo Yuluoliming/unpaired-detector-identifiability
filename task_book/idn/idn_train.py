@@ -1,0 +1,484 @@
+# -*- coding: utf-8 -*-
+"""idn_train v1.2 -- generators, differentiable losses and the training loop of the IDN experiment.
+
+Needs torch and idn_lib (put the directory of both files at the front of sys.path).
+A generator maps the truth of an event (and noise) to the residuals of its two muons,
+(r, d_eta, d_phi) for the positive and the negative muon, in units of R_SCALE.
+"""
+import math
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+import idn_lib as L
+
+TRAIN_VERSION = "idn_train v1.2 (2026-11-19)"
+R_SCALE = (0.02, 1.0e-3, 1.0e-3)
+N_NOISE = 6
+ARCHS = ("fam5", "fac_m", "mlp_s", "mlp_m", "mlp_l")
+MLP_SHAPE = {"mlp_s": (2, 32), "mlp_m": (3, 128), "mlp_l": (4, 512), "fac_m": (3, 128)}
+TERMS = ("swd", "swd1", "mmd", "energy", "w1_hl", "w1_m", "cost_dir", "cost_lnpt", "cost_p4")
+THETA_ROWS = ("a", "kappa", "c", "s", "d")
+THETA_UNIT = (1.0e-3, 0.1, 1.0e-3, 1.0e-3, 1.0e-3)   # the stored parameters are in these units
+N_MMD = 1024
+DT = torch.float64
+
+
+# ----------------------------------------------------------------------------- data
+def make_data(E, aux=None, device="cpu"):
+    """Tensors of a world.  aux (idn_lib.make_aux) is needed only by the five-parameter family."""
+    sc = L.feature_scale(E)
+
+    def f32(a):
+        return torch.as_tensor(np.asarray(a, dtype=np.float32), device=device)
+
+    def f64(a):
+        return torch.as_tensor(np.asarray(a, dtype=np.float64), device=device)
+
+    cond = np.concatenate([np.stack([np.log(E["tpt"][:, k] / L.PT_REF), E["teta"][:, k],
+                                     np.sin(E["tphi"][:, k]), np.cos(E["tphi"][:, k])], axis=1)
+                           for k in (0, 1)], axis=1)
+    dphi = np.mod(E["xphi"] - E["tphi"] + math.pi, 2.0 * math.pi) - math.pi
+    res_true = np.stack([E["r"] / R_SCALE[0], (E["xeta"] - E["teta"]) / R_SCALE[1], dphi / R_SCALE[2]], axis=2)
+    d = E["part"] == L.PART_D
+    x4 = (L.feat_p4(E["xpt"][d], E["xeta"][d], E["xphi"][d]) - sc["p4_mean"]) / sc["p4_std"]
+    xh = (L.feat_hl(E["xpt"][d], E["xeta"][d], E["xphi"][d]) - sc["hl_mean"]) / sc["hl_std"]
+    data = {"n": int(E["n"]), "device": device, "cond": f32(cond), "tpt": f64(E["tpt"]), "teta": f64(E["teta"]),
+            "tphi": f64(E["tphi"]), "res_true": f64(res_true), "X4": f64(x4), "Xh": f64(xh),
+            "ip": torch.as_tensor(np.flatnonzero(E["part"] == L.PART_P), device=device),
+            "sc": {k: f64(v) for k, v in sc.items()}}
+    if aux is not None:
+        ae = np.abs(E["teta"])
+        grp = np.where(ae < L.ETA_SPLIT, 0, np.where(ae < L.ETA_MAX, 1, 2))
+        qx = np.stack([E["tpt"][:, 0], -E["tpt"][:, 1]], axis=1) / L.PT_REF
+        data.update({"kr": f64(aux["kr"]), "kde": f64(aux["kde"]), "kdp": f64(aux["kdp"]),
+                     "center": f64(aux["center"]), "qx": f64(qx), "grp": torch.as_tensor(grp, device=device),
+                     "cphi": f64(np.cos(E["tphi"])), "sphi": f64(np.sin(E["tphi"]))})
+    return data
+
+
+# ----------------------------------------------------------------------------- generators
+class MLP(nn.Module):
+    def __init__(self, n_in, n_out, depth, width):
+        super().__init__()
+        layers, k = [], n_in
+        for _ in range(depth):
+            layers += [nn.Linear(k, width), nn.SiLU()]
+            k = width
+        self.body = nn.Sequential(*layers)
+        self.head = nn.Linear(k, n_out)
+        with torch.no_grad():
+            self.head.weight.mul_(0.1)
+            self.head.bias.zero_()
+
+    def forward(self, x):
+        return self.head(self.body(x))
+
+
+class Generator(nn.Module):
+    """fam5: the kernel draw moved by the layer's five parameters per |eta| group (ten numbers).
+    fac_m: one network applied to each muon separately with its own noise.
+    mlp_s, mlp_m, mlp_l: one network for the whole event."""
+
+    def __init__(self, arch):
+        super().__init__()
+        if arch not in ARCHS:
+            raise ValueError(arch)
+        self.arch = arch
+        if arch == "fam5":
+            self.theta = nn.Parameter(torch.zeros(5, 2, dtype=DT))
+        elif arch == "fac_m":
+            self.net = MLP(5 + 3, 3, *MLP_SHAPE[arch])
+        else:
+            self.net = MLP(8 + N_NOISE, 6, *MLP_SHAPE[arch])
+
+    def forward(self, data, idx, eps, kcol=0):
+        if self.arch == "fam5":
+            unit = torch.tensor(THETA_UNIT, dtype=DT, device=self.theta.device)[:, None]
+            th = torch.cat([self.theta * unit, torch.zeros(5, 1, dtype=DT, device=self.theta.device)], dim=1)
+            g = data["grp"][idx]
+            a, kap, c, s, d = (th[i][g] for i in range(5))
+            cen, kr = data["center"][idx], data["kr"][idx][:, :, kcol]
+            r = (cen + (1.0 + kap) * (kr - cen)
+                 + data["qx"][idx] * (c * data["cphi"][idx] + s * data["sphi"][idx] + d) + a)
+            return torch.stack([r / R_SCALE[0], data["kde"][idx][:, :, kcol] / R_SCALE[1],
+                                data["kdp"][idx][:, :, kcol] / R_SCALE[2]], dim=2)
+        cond = data["cond"][idx]
+        b = cond.shape[0]
+        if self.arch == "fac_m":
+            q = torch.tensor([1.0, -1.0], device=cond.device).expand(b, 2).unsqueeze(2)
+            return self.net(torch.cat([q, cond.view(b, 2, 4), eps.view(b, 2, 3)], dim=2)).to(DT)
+        return self.net(torch.cat([cond, eps], dim=1)).view(b, 2, 3).to(DT)
+
+
+def build(arch, seed):
+    torch.manual_seed(seed)
+    return Generator(arch)
+
+
+def n_params(gen):
+    return int(sum(p.numel() for p in gen.parameters()))
+
+
+def reco_from(data, idx, res):
+    """Reconstructed pt, eta, phi (B, 2), float64, from residuals in units of R_SCALE."""
+    pt = data["tpt"][idx] / (1.0 + res[..., 0] * R_SCALE[0]).clamp_min(0.05)
+    return pt, data["teta"][idx] + res[..., 1] * R_SCALE[1], data["tphi"][idx] + res[..., 2] * R_SCALE[2]
+
+
+# ----------------------------------------------------------------------------- features and losses
+def t_p4(pt, eta, phi):
+    px, py, pz = pt * torch.cos(phi), pt * torch.sin(phi), pt * torch.sinh(eta)
+    return torch.stack([px, py, pz, torch.sqrt(px * px + py * py + pz * pz + L.M_MU ** 2)], dim=-1)
+
+
+def t_feats(pt, eta, phi, sc):
+    """Standardised features (B, 8) and (B, 9); the same definitions as idn_lib.feat_p4 and feat_hl."""
+    v = t_p4(pt, eta, phi)
+    s = v[:, 0] + v[:, 1]
+    m = torch.sqrt((s[:, 3] ** 2 - s[:, 0] ** 2 - s[:, 1] ** 2 - s[:, 2] ** 2).clamp_min(1e-12))
+    ptp = torch.sqrt(s[:, 0] ** 2 + s[:, 1] ** 2 + 1e-24)
+    y = 0.5 * torch.log((s[:, 3] + s[:, 2]) / (s[:, 3] - s[:, 2]))
+    dphi = torch.remainder(phi[:, 0] - phi[:, 1] + math.pi, 2.0 * math.pi) - math.pi
+    hl = torch.stack([m, ptp, y, math.pi - dphi.abs(), eta[:, 0] - eta[:, 1],
+                      pt[:, 0], pt[:, 1], eta[:, 0], eta[:, 1]], dim=1)
+    return (v.reshape(-1, 8) - sc["p4_mean"]) / sc["p4_std"], (hl - sc["hl_mean"]) / sc["hl_std"]
+
+
+def t_swd_dirs(G, X, dirs):
+    return ((torch.sort(G @ dirs.T, dim=0).values - torch.sort(X @ dirs.T, dim=0).values) ** 2).mean()
+
+
+def t_swd(G, X, n_dirs, rng):
+    d = torch.randn(n_dirs, G.shape[1], generator=rng, device=G.device, dtype=G.dtype)
+    return t_swd_dirs(G, X, d / d.norm(dim=1, keepdim=True))
+
+
+def t_sqdist(A, B):
+    return ((A * A).sum(dim=1)[:, None] + (B * B).sum(dim=1)[None, :] - 2.0 * (A @ B.T)).clamp_min(0.0)
+
+
+def t_sqrt0(d):
+    """sqrt(d) for d >= 0, with derivative 0 where d is 0.  Two generated rows can be identical (the
+    five-parameter family has no noise of its own, so an event drawn twice into a batch gives the same
+    row twice); their distance is 0 for every value of the parameters, while the derivative of sqrt at 0
+    is infinite and turns the gradient into NaN."""
+    pos = d > 0.0
+    return torch.where(pos, torch.sqrt(torch.where(pos, d, torch.ones_like(d))), torch.zeros_like(d))
+
+
+def t_mmd_energy(G, X):
+    """Unbiased multi-bandwidth Gaussian MMD^2 and the energy distance, as in idn_lib.eval_block."""
+    n, m = G.shape[0], X.shape[0]
+    dgg, dxx, dgx = t_sqdist(G, G), t_sqdist(X, X), t_sqdist(G, X)
+    iu = torch.triu_indices(m, m, 1, device=X.device)
+    bw = torch.sqrt(torch.quantile(dxx[iu[0], iu[1]][:4000000].detach(), 0.5))
+    mmd = 0.0
+    for f in L.BW_FACTORS:
+        h2 = 2.0 * (f * bw) ** 2
+        mmd = mmd + ((torch.exp(-dgg / h2).sum() - n) / (n * (n - 1)) + (torch.exp(-dxx / h2).sum() - m) / (m * (m - 1))
+                     - 2.0 * torch.exp(-dgx / h2).mean())
+    eye_g, eye_x = torch.eye(n, device=G.device, dtype=G.dtype), torch.eye(m, device=G.device, dtype=G.dtype)
+    egg = (t_sqrt0(dgg + eye_g) * (1.0 - eye_g)).sum() / (n * (n - 1))
+    exx = (torch.sqrt(dxx + eye_x) * (1.0 - eye_x)).sum() / (m * (m - 1))
+    return mmd, 2.0 * torch.sqrt(dgx + 1e-30).mean() - egg - exx
+
+
+def t_w1(Gh, Xh):
+    return (torch.sort(Gh, dim=0).values - torch.sort(Xh, dim=0).values).abs().mean(dim=0)
+
+
+def t_costs(data, idx, pt, eta, phi):
+    tpt, teta, tphi = data["tpt"][idx], data["teta"][idx], data["tphi"][idx]
+    cosang = (torch.cos(tphi - phi) + torch.sinh(teta) * torch.sinh(eta)) / (torch.cosh(teta) * torch.cosh(eta))
+    dv = (t_p4(pt, eta, phi) - t_p4(tpt, teta, tphi)).reshape(-1, 8) / data["sc"]["p4_std"]
+    return {"cost_dir": (1.0 - cosang).mean(), "cost_lnpt": (torch.log(pt / tpt) ** 2).mean(),
+            "cost_p4": (dv * dv).mean()}
+
+
+def loss_terms(data, idx, res, jd, names, n_dirs=128, rng=None, dirs=None):
+    """The requested terms for generated residuals res of the events idx against the data rows jd."""
+    pt, eta, phi = reco_from(data, idx, res)
+    g4, gh = t_feats(pt, eta, phi, data["sc"])
+    x4, xh = data["X4"][jd], data["Xh"][jd]
+    out = {}
+    if "swd" in names or "swd1" in names:
+        if dirs is None:
+            dirs = torch.randn(n_dirs, g4.shape[1], generator=rng, device=g4.device, dtype=g4.dtype)
+            dirs = dirs / dirs.norm(dim=1, keepdim=True)
+        diff = torch.sort(g4 @ dirs.T, dim=0).values - torch.sort(x4 @ dirs.T, dim=0).values
+        out["swd"], out["swd1"] = (diff ** 2).mean(), diff.abs().mean()    # squared 2-Wasserstein, 1-Wasserstein
+    if "mmd" in names or "energy" in names:
+        k = min(N_MMD, g4.shape[0])
+        out["mmd"], out["energy"] = t_mmd_energy(g4[:k], x4[:k])
+    if "w1_hl" in names or "w1_m" in names:
+        w = t_w1(gh, xh)
+        out["w1_hl"], out["w1_m"] = w.sum(), w[0]
+    if any(k.startswith("cost") for k in names):
+        out.update(t_costs(data, idx, pt, eta, phi))
+    return {k: out[k] for k in names}
+
+
+def energy_score(g1, g2, x):
+    """Proper score of two generated draws against the true residuals (all (B, 2, 3))."""
+    def norm(a):
+        return torch.sqrt((a.reshape(a.shape[0], -1) ** 2).sum(dim=1) + 1e-12)
+    return (0.5 * (norm(g1 - x) + norm(g2 - x)) - 0.5 * norm(g1 - g2)).mean()
+
+
+# ----------------------------------------------------------------------------- training and generation
+def train(gen, data, cfg, log=None):
+    """cfg: mode ("paired" or "unpaired"), terms {name: weight} (unpaired), n_dirs, steps, batch, lr, seed,
+    every (history interval).  Returns the history [[step, loss, term values ...], ...]."""
+    dev = data["device"]
+    rng = torch.Generator(device=dev).manual_seed(int(cfg["seed"]))
+    gen.to(dev).train()
+    opt = torch.optim.Adam(gen.parameters(), lr=float(cfg["lr"]))
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, int(cfg["steps"]))
+    ip, n_d, bsz = data["ip"], data["X4"].shape[0], int(cfg["batch"])
+    n_k = data["kr"].shape[2] if "kr" in data else 1
+    names = [k for k in TERMS if float(cfg.get("terms", {}).get(k, 0.0)) != 0.0]
+    hist = []
+    for step in range(int(cfg["steps"])):
+        idx = ip[torch.randint(0, ip.numel(), (bsz,), generator=rng, device=dev)]
+        eps = torch.randn(bsz, N_NOISE, generator=rng, device=dev)
+        res = gen(data, idx, eps, step % n_k)
+        if cfg["mode"] == "paired":
+            eps2 = torch.randn(bsz, N_NOISE, generator=rng, device=dev)
+            loss = energy_score(res, gen(data, idx, eps2, (step + 1) % n_k), data["res_true"][idx])
+            parts = {"es": loss}
+        else:
+            jd = torch.randint(0, n_d, (bsz,), generator=rng, device=dev)
+            parts = loss_terms(data, idx, res, jd, names, int(cfg.get("n_dirs", 128)), rng)
+            loss = sum(float(cfg["terms"][k]) * parts[k] for k in names)
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(gen.parameters(), 10.0)
+        opt.step()
+        sched.step()
+        if step % int(cfg.get("every", 100)) == 0 or step == int(cfg["steps"]) - 1:
+            row = [step, float(loss.detach())] + [float(v.detach()) for v in parts.values()]
+            if not all(math.isfinite(v) for v in row):
+                raise RuntimeError("train: loss is not finite at step %d" % step)
+            hist.append(row)
+            if log is not None:
+                log("step %d loss %.6g" % (step, row[1]))
+    return hist
+
+
+@torch.no_grad()
+def generate(gen, data, E, seed, kcol=0, chunk=65536):
+    """One draw of the generator for every event, as a candidate of idn_lib (float64 numpy)."""
+    dev = data["device"]
+    rng = torch.Generator(device=dev).manual_seed(int(seed))
+    gen.to(dev).eval()
+    out = [[], [], []]
+    for i in range(0, data["n"], chunk):
+        idx = torch.arange(i, min(i + chunk, data["n"]), device=dev)
+        eps = torch.randn(idx.numel(), N_NOISE, generator=rng, device=dev)
+        for k, v in enumerate(reco_from(data, idx, gen(data, idx, eps, kcol))):
+            out[k].append(v.cpu().numpy())
+    pt, eta, phi = (np.concatenate(v, axis=0) for v in out)
+    bad = ~np.isfinite(pt) | ~(pt > 0.0)
+    return {"pt": np.where(bad, E["xpt"], pt), "eta": np.where(bad, E["xeta"], eta),
+            "phi": np.where(bad, E["xphi"], phi), "n_invalid": int(np.count_nonzero(bad))}
+
+
+def theta_of(gen):
+    """The ten numbers of the five-parameter family: {row: [barrel, endcap]}."""
+    t = gen.theta.detach().cpu().numpy()
+    return {name: [float(t[i, 0] * THETA_UNIT[i]), float(t[i, 1] * THETA_UNIT[i])] for i, name in enumerate(THETA_ROWS)}
+
+
+def set_theta(gen, kw):
+    """Set the family's parameters from {row: value or [barrel, endcap]} in natural units."""
+    with torch.no_grad():
+        for i, name in enumerate(THETA_ROWS):
+            v = np.broadcast_to(np.asarray(kw.get(name, 0.0), dtype=np.float64), (2,)) / THETA_UNIT[i]
+            gen.theta[i] = torch.as_tensor(v.copy(), dtype=DT, device=gen.theta.device)
+
+
+def score(gen, data, E, seed, kcol=0, full=True):
+    """Readings of a trained generator: the response on the paired test part, and (full) every
+    reading of idn_lib.evaluate_candidates on the blocks of parts P and D."""
+    cand = generate(gen, data, E, seed, kcol)
+    out = {"test": L.readout(E, cand, E["part"] == L.PART_T), "n_invalid": cand["n_invalid"]}
+    if full:
+        ev = L.evaluate_candidates(E, {"model": cand})
+        out["blocks"] = ev["cands"]["model"]
+        out["floor"] = ev["floor"]
+    return out
+
+
+# ----------------------------------------------------------------------------- known answers
+def self_test(E=None, aux=None, device="cpu"):
+    """Known answers of this module.  Without arguments a toy world is used.
+    Returns {name: [value, expected, tolerance, pass]} and all_pass."""
+    out = {}
+
+    def put(name, value, expected, tol):
+        out[name] = [float(value), float(expected), float(tol), bool(abs(float(value) - expected) <= tol)]
+
+    if E is None:
+        W = L.toy_world(60000, 3)
+        E = L.make_events(W)
+        aux = L.toy_aux(E, W, 4, 17)
+    data = make_data(E, aux, device)
+    sc = L.feature_scale(E)
+    ip = np.flatnonzero(E["part"] == L.PART_P)[:2000]
+    jd_np = np.flatnonzero(E["part"] == L.PART_D)[:2000]
+    tip = torch.as_tensor(ip, device=device)
+    jd = torch.arange(2000, device=device)
+    # features and reconstruction from the true residuals
+    pt, eta, phi = reco_from(data, tip, data["res_true"][tip])
+    put("reco_pt", (pt.cpu().numpy() / E["xpt"][ip] - 1.0).__abs__().max(), 0.0, 1e-9)
+    put("reco_phi", np.abs(np.mod(phi.cpu().numpy() - E["xphi"][ip] + math.pi, 2 * math.pi) - math.pi).max(), 0.0, 1e-9)
+    g4, gh = t_feats(pt, eta, phi, data["sc"])
+    n4 = (L.feat_p4(E["xpt"][ip], E["xeta"][ip], E["xphi"][ip]) - sc["p4_mean"]) / sc["p4_std"]
+    nh = (L.feat_hl(E["xpt"][ip], E["xeta"][ip], E["xphi"][ip]) - sc["hl_mean"]) / sc["hl_std"]
+    put("feat_p4", np.abs(g4.cpu().numpy() - n4).max(), 0.0, 1e-7)
+    put("feat_hl", np.abs(gh.cpu().numpy() - nh).max(), 0.0, 1e-6)
+    # losses against the numpy versions
+    x4 = (L.feat_p4(E["xpt"][jd_np], E["xeta"][jd_np], E["xphi"][jd_np]) - sc["p4_mean"]) / sc["p4_std"]
+    xh = (L.feat_hl(E["xpt"][jd_np], E["xeta"][jd_np], E["xphi"][jd_np]) - sc["hl_mean"]) / sc["hl_std"]
+    put("data_rows", np.abs(data["X4"][jd].cpu().numpy() - x4).max(), 0.0, 1e-12)
+    dirs = L.slice_dirs(8, 100)
+    ref = L.eval_block(L.prep_block(x4, xh, dirs, 1024), n4, nh)
+    tdirs = torch.as_tensor(dirs, device=device)
+    terms = loss_terms(data, tip, data["res_true"][tip], jd, list(TERMS), dirs=tdirs)
+    put("swd", float(terms["swd"]) / ref["swd100"], 1.0, 1e-6)
+    put("mmd", float(terms["mmd"]) - ref["mmd"], 0.0, 1e-6)
+    put("energy", float(terms["energy"]) - ref["energy"], 0.0, 1e-6)
+    put("w1_hl", float(terms["w1_hl"]) / ref["w1_sum"], 1.0, 1e-6)
+    put("w1_m", float(terms["w1_m"]) / ref["w1_m"], 1.0, 1e-6)
+    put("swd1", float(terms["swd1"]) / float(np.abs(np.sort(n4 @ dirs.T, axis=0) - L.sorted_proj(x4, dirs)).mean()), 1.0, 1e-9)
+    cref = L.cost_terms(E["tpt"][ip], E["teta"][ip], E["tphi"][ip], E["xpt"][ip], E["xeta"][ip], E["xphi"][ip],
+                        sc["p4_std"])
+    for k in L.COSTS:
+        put(k, float(terms[k]) / cref[k], 1.0, 1e-6)
+    # the five-parameter family
+    fam = Generator("fam5").to(device)
+    eps = torch.zeros(2000, N_NOISE, device=device)
+    r0 = fam(data, tip, eps, 1)[..., 0] * R_SCALE[0]
+    put("fam5_zero", (r0.detach() - data["kr"][tip][:, :, 1]).abs().max(), 0.0, 1e-12)
+    kw = {"a": [1.0e-3, -2.0e-3], "kappa": [0.05, -0.1], "c": [1.0e-3, 2.0e-3], "s": [-1.0e-3, 5.0e-4],
+          "d": [2.0e-3, -1.0e-3]}
+    set_theta(fam, kw)
+    r1 = (fam(data, tip, eps, 2)[..., 0] * R_SCALE[0]).detach().cpu().numpy()
+    q = np.stack([np.ones(ip.size), -np.ones(ip.size)], axis=1)
+    ref_r = L.layer_residual(aux["kr"][ip][:, :, 2].astype(np.float64), aux["center"][ip], q, E["tpt"][ip],
+                             E["teta"][ip], E["tphi"][ip], kw)
+    put("fam5_formula", np.abs(r1 - ref_r).max(), 0.0, 1e-9)
+    put("fam5_theta", theta_of(fam)["kappa"][1], -0.1, 1e-12)
+    # the energy score
+    x = data["res_true"][tip]
+    put("es_zero", float(energy_score(x, x, x)), 0.0, 1e-5)
+
+    def draws(scale):
+        c = (data["center"][tip] / R_SCALE[0]).unsqueeze(2)
+        out_ = []
+        for k in (0, 1):
+            g = torch.stack([data["kr"][tip][:, :, k] / R_SCALE[0], data["kde"][tip][:, :, k] / R_SCALE[1],
+                             data["kdp"][tip][:, :, k] / R_SCALE[2]], dim=2)
+            g[..., :1] = c + scale * (g[..., :1] - c)
+            out_.append(g)
+        return out_
+    es = [float(energy_score(*draws(s), x)) for s in (0.5, 1.0, 2.0)]
+    put("es_proper", float(es[1] < es[0] and es[1] < es[2]), 1.0, 0.0)
+    # gradients against finite differences
+    base = data["res_true"][tip]
+    shift = torch.zeros(1, device=device, dtype=DT, requires_grad=True)
+
+    def f(a, name):
+        res = torch.cat([base[..., :1] + a / R_SCALE[0], base[..., 1:]], dim=-1)
+        return loss_terms(data, tip, res, jd, [name], dirs=tdirs)[name]
+    # The Wasserstein terms are piecewise smooth, so a finite difference can straddle a kink;
+    # the smallest disagreement over three step sizes is taken.
+    worst = 0.0
+    for name in ("swd", "swd1", "mmd", "energy", "w1_hl", "w1_m", "cost_lnpt", "cost_p4"):
+        a0 = torch.full((1,), 3.0e-3, device=device, dtype=DT, requires_grad=True)
+        g = torch.autograd.grad(f(a0, name), a0)[0].item()
+        best = float("inf")
+        for h in (1.0e-6, 1.0e-7, 1.0e-8):
+            fd = (f(a0.detach() + h, name).item() - f(a0.detach() - h, name).item()) / (2.0 * h)
+            best = min(best, abs(g - fd) / max(abs(fd), 1e-12))
+        out["grad_fd_" + name] = [float(best), 0.0, 1e-4, bool(best <= 1e-4)]
+        worst = max(worst, best)
+    put("grad_fd", worst, 0.0, 1e-4)
+    # one short training of each mode must lower its loss; the start is 20 per cent off in scale.
+    # The loss of single batches is noisy on real events, so the first and last ten steps are averaged;
+    # the unpaired run uses the one-dimensional distances, which respond to a change of scale.
+    for mode, terms_ in (("paired", {}), ("unpaired", {"w1_hl": 1.0})):
+        gen = build("mlp_s", 5)
+        with torch.no_grad():
+            gen.net.head.bias[0], gen.net.head.bias[3] = 10.0, 10.0
+        h = train(gen, data, {"mode": mode, "terms": terms_, "n_dirs": 64, "steps": 300, "batch": 1024,
+                              "lr": 5.0e-3, "seed": 5, "every": 1})
+        put("train_" + mode, float(np.mean([r[1] for r in h[-10:]]) / np.mean([r[1] for r in h[:10]])), 0.0, 0.5)
+    # identical generated rows.  The family has no noise of its own, so an event that is drawn twice into
+    # a batch gives the same row twice.  (a) rows of small integers, where the squared distance of the
+    # two copies is exactly 0 on every machine: the derivatives of both kernel terms must be finite;
+    # (b) a batch of the family with 24 events repeated: every term keeps a finite derivative, and the
+    # energy distance has the derivative of the same batch with the repeated pairs taken out by hand;
+    # (c) a few training steps of the family with every term, and paired: nothing becomes non-finite.
+    rg = torch.Generator().manual_seed(11)
+    gi = torch.randint(-3, 4, (64, 8), generator=rg).to(DT).to(device)
+    gi[1] = gi[0]
+    xi = torch.randn(64, 8, generator=rg, dtype=DT).to(device)
+    sca = torch.ones(1, dtype=DT, device=device, requires_grad=True)
+    gd = [torch.autograd.grad(v, sca, retain_graph=True)[0] for v in t_mmd_energy(gi * sca, xi)]
+    put("dup_exact", float(all(bool(torch.isfinite(g).all()) for g in gd)), 1.0, 0.0)
+    tdup = torch.cat([tip[:1000], tip[:24]])
+    jd2 = torch.arange(1024, device=device)
+    fam2 = Generator("fam5").to(device)
+    set_theta(fam2, kw)
+    fin = True
+    for name in TERMS:
+        v = loss_terms(data, tdup, fam2(data, tdup, None, 0), jd2, [name], dirs=tdirs)[name]
+        g = torch.autograd.grad(v, fam2.theta, allow_unused=True)[0] if v.requires_grad else None
+        fin = fin and bool(torch.isfinite(v)) and (g is None or bool(torch.isfinite(g).all()))
+        if name == "energy":
+            g_en = g
+    put("dup_finite", float(fin), 1.0, 0.0)
+    g4d = t_feats(*reco_from(data, tdup, fam2(data, tdup, None, 0)), data["sc"])[0]
+    same = tdup[:, None] == tdup[None, :]
+    dsq = t_sqdist(g4d, g4d)
+    dist = torch.sqrt(torch.where(same, torch.ones_like(dsq), dsq)) * (~same)
+    ref = 2.0 * torch.sqrt(t_sqdist(g4d, data["X4"][jd2]) + 1e-30).mean() - dist.sum() / (1024 * 1023)
+    g_ref = torch.autograd.grad(ref, fam2.theta)[0]
+    ok_en = g_en is not None and bool(torch.isfinite(g_en).all())
+    put("dup_energy_grad", float((g_en - g_ref).abs().max() / g_ref.abs().max()) if ok_en else 1.0, 0.0, 1e-6)
+    fin = True
+    for name in ("swd", "swd1", "mmd", "energy", "w1_hl", "w1_m", "cost_lnpt", "cost_p4", "paired"):
+        gen = Generator("fam5")
+        set_theta(gen, kw)
+        cfg = {"mode": "paired"} if name == "paired" else {"mode": "unpaired", "terms": {name: 1.0}}
+        cfg.update({"n_dirs": 64, "steps": 6, "batch": 1024, "lr": 0.02, "seed": 7, "every": 1})
+        try:
+            train(gen, data, cfg)
+            ok = bool(torch.isfinite(gen.theta).all())
+        except RuntimeError:
+            ok = False
+        out["train_fam5_" + name] = [float(ok), 1.0, 0.0, ok]
+        fin = fin and ok
+    put("train_fam5", float(fin), 1.0, 0.0)
+    put("n_params_mlp_m", n_params(Generator("mlp_m")), 35718, 0.5)
+    out["all_pass"] = bool(all(v[3] for v in out.values()))
+    return out
+
+
+def run_line(tag, hist, sc, theta=None):
+    """One or two lines of text with the readings of one training run (sc: output of score)."""
+    te = sc["test"]
+    s = "%s | steps %d loss %.5g -> %.5g | test: width_ratio %.4f med_shift %.4f disp %.3f corr_pm %.4f " \
+        "mass_width_ratio %.4f mass_shift %.2e" % (tag, hist[-1][0] + 1, hist[0][1], hist[-1][1], te["width_ratio"],
+                                                   te["med_shift"], te["disp"], te["corr_pm"],
+                                                   te["mass_width_ratio"], te["mass_shift"])
+    s += " | barrel/endcap width_ratio pos %.3f %.3f neg %.3f %.3f" % (
+        te["width_ratio_pos_bar"], te["width_ratio_pos_end"], te["width_ratio_neg_bar"], te["width_ratio_neg_end"])
+    if "blocks" in sc:
+        s += "\n   " + L.cand_line("blocks", sc["blocks"])
+    if theta is not None:
+        s += "\n   theta " + " ".join("%s %.3e %.3e" % (k, v[0], v[1]) for k, v in theta.items())
+    return s

@@ -1,0 +1,13 @@
+import importlib.util, sys, time
+sys.path.insert(0, r'C:\Users\AhrixMarin\Desktop\otus_program\src')
+spec = importlib.util.spec_from_file_location('c', r'C:\Users\AhrixMarin\Desktop\otus_program\scripts\otus_fastsim\code\t8a_u6_compare.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+a = m.load_chain(r'C:\Users\AhrixMarin\Desktop\otus_program\studies\otus_fastsim\closure\chain_o_cz.npz', 'z')
+t0=time.time()
+c, s2 = m.hist_for(a, 'z')
+res = m.fit_one(c, s2, 'z')
+print('merged', res.params['mu'] if isinstance(res.params, dict) else res.params[:3], res.chi2_ndf, res.converged)
+print('elapsed', round(time.time()-t0,1))
+c18, s18 = m.hist_for(a, 'z', selector=m.cells_of('z')[6])
+r18 = m.fit_one(c18, s18, 'z')
+print('cell18', r18.params, round(r18.chi2_ndf,2), r18.converged)

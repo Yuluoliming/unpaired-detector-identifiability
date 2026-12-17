@@ -1,0 +1,114 @@
+# Run_H_kneeAmpMeanOn - THE CONTROLLED TEST the mean-map story never had.
+#
+# WHY THIS ARM EXISTS, and it is the most important comparison in the line.
+#
+# Section 1.65 measured that the six arms of the self-constraint programme all
+# deliver a 1S peak BELOW the CMS width, and that within that family the injected
+# per-muon sigma and the delivered peak correspond one-to-one (r = 0.98). The
+# natural reading - adopted in sections 1.61-1.62 - was that the narrowing is a
+# property of the objective.
+#
+# That reading is CONFOUNDED, and this arm removes the confound. Two free MLPs
+# with nearly the same injected sigma deliver wildly different peaks:
+#
+#     arm        mean map   learned amplitude   schedule   injected   peak/CMS
+#     kneeStd      PRESENT        frozen         180 ep     0.011548     1.244
+#     kneeAmpTrain STRIPPED      trainable        20 ep     0.010083     0.788
+#
+# A 14.5 % difference in injected sigma against a 58 % difference in peak width.
+# So the six-arm relation is a relation WITHIN the mean-map-stripped family, not a
+# property of the project - and every one of the six arms is stripped, because the
+# anchor line inherits from the MEANOFF family.
+#
+# WHY THE MEAN MAP IS STRIPPED AT ALL. It was stripped on 2026-10-14 to fix the
+# decoder gradient defect: with `head.weight[:6] = 0` the mean pre-activation was
+# identically zero, so `d mean_delta / d hidden = 0` and 406,016 of 415,268 decoder
+# parameters were inert. Stripping the rows was the fix. But it also removed the
+# one component the widening evidence points at, and no run since has had the
+# choice measured.
+#
+# THE ARM. Free mean map (the default `mean_mode: neural`), the SAME bounded
+# multiplicative amplitude as the anchor line, the SAME 180-epoch three-stage
+# schedule as kneeStd. Controlled one variable at a time:
+#
+#   * versus `Run_H_kneeAmpTrain` (stripped, mean map off): isolates the mean map,
+#     but that arm is stage 1 only - so the schedule is NOT controlled there;
+#   * versus `Run_H_kneeStd` (mean map on, 180 ep): controls the schedule, but
+#     kneeStd has `freeze_noise_amplitude: true`, so the amplitude is not
+#     controlled there.
+#
+# This arm sits at the third corner: mean map ON, amplitude TRAINABLE, 180 epochs.
+# Compared against a stripped 180-epoch arm it measures the mean map with the
+# schedule held; against `Run_H_kneeAmpTrain` it measures the schedule with the
+# mean map held off.
+#
+# GRADIENT SAFETY, checked before launching rather than discovered afterwards.
+# `_strip_unused_parameters` removes the decoder trunk only when the mean rows are
+# absent AND the noise is kernel-frozen. With the mean rows present the trunk is
+# kept, and `kernel_trainable` routes the sigma head through that same trunk, so
+# the 2026-10-14 defect is not reintroduced. `assert_parameter_activity` runs on
+# the first applied optimizer step and fails the run if any advertised-trainable
+# parameter has no gradient - so a surprise here costs one epoch, not 180.
+#
+# Pre-declared readout, fixed BEFORE the run:
+#   Primary: the component-resolved 1S peak sigma ratio via
+#     `upsilon_component_response_test.py`. The stripped stage-1 arm reads 0.788
+#     and the hand-calibrated reference 0.995; kneeStd with a frozen amplitude
+#     reads 1.244.
+#     PASS (the mean map is the widening channel): ratio > 0.95.
+#     PARTIAL: inside (0.79, 0.95) - the mean map widens but does not close it.
+#     FAIL: at or below the stripped arm's 0.788, i.e. the mean map is not the
+#     channel and the narrowing is intrinsic after all.
+#   Secondary: the injected per-muon sigma on the Upsilon prior, and the implied
+#     factor K = peak / injected. The stripped family sits near K = 6.6; kneeStd
+#     with a frozen amplitude sits near 9.1. If K moves with the mean map, that is
+#     the mechanism statement; if it does not, the mean map acts elsewhere.
+#   Regression: J/psi within-z ratio inside (0.8, 1.25); both anchor and
+#     discriminator weights are ZERO, so this arm measures nothing but the mean
+#     map and the schedule.
+#   Diagnostic: `inactive_parameter_tensors` must be empty, so the decoder trunk
+#     is live.
+#
+# Budget: 180 epochs, all three stages (about 4.5 h at the observed rate).
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpMeanOn - free mean map ON, trainable amplitude, full 180-epoch schedule"
+run_name: Run_H_kneeAmpMeanOn
+
+model:
+  # The default, stated explicitly so the arm documents itself. This is the free
+  # 840k-parameter mean map that the 2026-10-14 defect was found in.
+  mean_mode: neural
+  disable_mean_map: false
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+  - name: runH_stage2_stochastic_core
+    enabled: true
+    epochs: 80
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+  - name: runH_stage3_stochastic_tail
+    enabled: true
+    epochs: 80
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.5
+
+comparison:
+  baseline_run: Run_H_kneeAmpTrain
+  controlled_change: >-
+    The mean map is present (mean_mode neural, disable_mean_map false) and the
+    three-stage 180-epoch schedule runs instead of stage 1 alone. Between the two
+    of them this isolates the mean map as the widening channel, which no run has
+    done because every arm of the anchor line is mean-map-stripped.
+  not_claimed: >-
+    This arm does NOT by itself separate the mean map from the schedule: for that
+    a stripped 180-epoch run is needed, and `cms_Joint_runH_kneeAmpStd180.yaml`
+    provides it. Against that pair the mean map is controlled. Does not claim the
+    free mean map is the right parameterisation - section 1.41 measured a free
+    mean map satisfying the marginal objective by saturating every event, which is
+    why `mean_mode: structured` exists.

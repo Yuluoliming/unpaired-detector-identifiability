@@ -1,0 +1,1 @@
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*t8a_r3_ladder_onia*' } | ForEach-Object { $p = Get-Process -Id $_.ProcessId; '{0} ws_MB={1:N0} cpu_s={2:N1} {3}' -f $_.ProcessId, ($p.WorkingSet64/1MB), $p.CPU, ($_.CommandLine -replace '\s+',' ').Substring(0,90) }

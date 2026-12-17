@@ -1,0 +1,88 @@
+# Run J structscale - the frozen physics kernel's SHAPE with ONE trainable amplitude
+#
+# Plan A2 of the known-K information programme (C:/Users/AhrixMarin/Desktop/otus_program/docs/otus/docs/known_k_information_2026-10-17.md
+# sections 6.6-6.7; memory.md section 1.74). The programme measured that the
+# marginal objective cannot identify the response amplitude and drives it down
+# (memory sections 1.48-1.50, and the Q1 non-identifiability result). The bench fix
+# has three parts: keep the FULL objective, add a small paired reconstruction term,
+# and initialise the amplitude at the DECLARED calibration instead of continuing
+# from the marginal-collapsed optimum. This arm is the CMS-side amplitude
+# parameterisation for all three routes: it is the `structured_scale` amplitude
+# route on its own, the same amplitude is reused by the anchor route when a target
+# exists, and cms_Joint_Run_J_structscale_paired.yaml adds the paired term.
+#
+# WHAT CHANGES. Exactly one thing versus the frozen-kernel arm
+# (cms_Joint_runH_kneeStdMEANOFF): the decoder's noise amplitude stops being the
+# frozen kernel and becomes
+#
+#     core_sigma = scale * kernel_floor(eta, pT)
+#
+# with `scale` a single trainable scalar initialised at 1.10 (the declared
+# calibration; see cms_Joint_runH_kneeAmp.yaml for where 1.10 comes from). The
+# kernel shape, |eta| dependence, knee, tail ratio, data, loss, schedule and
+# selection are inherited unchanged. The decoder's per-event sigma head is NOT
+# used in this mode, so the response has exactly one degree of freedom and stays
+# mass-blind by construction (the condition still has no mass coordinate).
+#
+# WHY THE FLOOR IS THE *SHIPPED* KERNEL TABLES AND NOT kneeAmp's. The kneeAmp
+# tables are the shipped H_kneeStd tables MULTIPLIED BY 1.10. Using them as the
+# floor and then initialising `scale` at 1.10 would put the model at 1.21x shipped
+# (double counting the calibration). Here the floor is the shipped kernel
+# (inherited from runH_kneeStdMEANOFF) and scale = 1.10 puts the initial
+# amplitude exactly where kneeAmp's frozen kernel sits - i.e. at the declared
+# calibration. That equality is asserted in
+# tests/test_joint_structured_scale.py::test_scale_init_reproduces_the_kneeamp_kernel.
+#
+# WHAT THIS ARM ANSWERS. Can the marginal objective KEEP the amplitude at the
+# declared calibration once it starts there, instead of walking to the collapsed
+# optimum? The historical answer for a per-event factor was no (0.865x, saturated:
+# memory sections 1.48-1.50); the point of a single global scale is that it has
+# only one direction to move and can be read directly from history.json.
+#
+# Pre-declared readout (fixed BEFORE the run):
+#   Primary, mechanism: `train.parameters_with_gradient` equals the trainable
+#     count (the activity guard fails the run otherwise) and
+#     `train.structured_scale.decoder.values` moves off 1.10.
+#   Primary, direction: the marginal objective should pull the scalar DOWN from
+#     1.10 (the measured collapse direction). The value it settles at is the
+#     single-number answer to "what does the unpaired objective prefer?" - it is
+#     NOT a detector calibration.
+#   Regression: the activity guard must pass; the J/psi and Z validation losses
+#     must stay in the same band as the frozen arm (a collapse far below 1.0 is
+#     the same failure as before, now visible as a number).
+#   Not-claimed: this arm does not claim the marginal objective identifies the
+#     amplitude; that is the question the known-K programme already answered in
+#     the negative. The calibration is declared, not learned.
+#
+# Budget: 20 epochs, stage 1 only (inherited: ~27 min). One controlled change
+# versus cms_Joint_runH_kneeStdMEANOFF: the amplitude parameterisation.
+extends: cms_Joint_runH_kneeStdMEANOFF.yaml
+
+run_label: "Run J structscale - frozen kernel shape with one trainable declared-calibration amplitude"
+run_name: Run_J_structscale
+
+model:
+  decoder_noise_overrides:
+    # Keep the kernel branch (it now supplies the SHAPE, and the scale supplies
+    # the amplitude) and make the one scalar the whole amplitude freedom.
+    freeze_noise_amplitude: true
+    noise_amplitude_mode: structured_scale
+    amplitude_scale_init: 1.10
+    amplitude_scale_min: 0.5
+    amplitude_scale_max: 2.0
+    amplitude_scale_mode: global
+
+comparison:
+  baseline_run: Run_H_kneeStdMEANOFF
+  controlled_change: >-
+    The decoder noise-amplitude parameterisation only: the frozen physics kernel
+    is replaced by `scale * kernel_floor` with one trainable scalar scale
+    initialised at the declared calibration 1.10 (the per-event sigma head is
+    not used). The kernel SHAPE and every other setting are inherited from
+    Run_H_kneeStdMEANOFF; at initialisation the amplitude equals the frozen
+    Run_H_kneeAmp kernel.
+  not_claimed: >-
+    Does not claim the marginal objective can identify the amplitude: the
+    known-K programme measured that it cannot, so 1.10 is a declared calibration
+    and the trained value is reported as whatever the marginal prefers. No
+    Upsilon information enters the model, the loss or the selection.

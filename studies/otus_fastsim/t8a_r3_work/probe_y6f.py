@@ -1,0 +1,10 @@
+import json,sys
+sys.stdout.reconfigure(encoding='utf-8')
+d=json.load(open('C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/T8a-r3/Y6_estimators.json',encoding='utf-8'))
+print("finalize_hint:",json.dumps(d['finalize_hint'],ensure_ascii=False,indent=1)[:2500])
+print("notes:",json.dumps(d['notes'],ensure_ascii=False,indent=1)[:2500])
+print("finalized_at",d.get('finalized_at_local'),d.get('finalize_wall_s'))
+l8=json.load(open('C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/T8a-r3/L8_fsroff_world.json',encoding='utf-8'))
+print("L8 settings:",json.dumps(l8['settings'],ensure_ascii=False)[:800])
+print("L8 jpsi v7style ref:",json.dumps(l8['states']['jpsi'].get('documented_reference_v7'),ensure_ascii=False))
+print("L8 jpsi arms boot n:",{k:(v.get('bootstrap') or {}).get('n_boot') for k,v in l8['states']['jpsi']['arms'].items()})

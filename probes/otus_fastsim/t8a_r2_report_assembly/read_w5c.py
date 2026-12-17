@@ -1,0 +1,15 @@
+import json,sys
+sys.stdout.reconfigure(encoding='utf-8')
+d=json.load(open(r'C:\Users\AhrixMarin\Desktop\otus_program\studies\otus_fastsim\verify\T8a-r2\W5_z_fsr.json',encoding='utf-8'))
+print('CELLSETS', json.dumps(d.get('cell_set_notes'),ensure_ascii=False)[:500])
+for k in ('e_prime','generator_vs_eprime','o_vs_e'):
+    print(k,'per_cell_minmax', json.dumps(d[k].get('per_cell_minmax'),ensure_ascii=False)[:400])
+print()
+print('EPRIME fit_note', d['e_prime'].get('fit_note'))
+print('EPRIME n_entries', d['e_prime'].get('n_entries'), 'sum_w', d['e_prime'].get('sum_w'), 'npz', d['e_prime'].get('npz'))
+print()
+print('CODE_DEFECT', json.dumps(d['code_defect'],ensure_ascii=False,indent=1)[:2500])
+print()
+print('HYPOTH', json.dumps(d['hypothesis_double_radiation'],ensure_ascii=False,indent=1)[:2500])
+print()
+print('IMPACT', json.dumps(d['impact_on_attribution'],ensure_ascii=False,indent=1)[:2000])

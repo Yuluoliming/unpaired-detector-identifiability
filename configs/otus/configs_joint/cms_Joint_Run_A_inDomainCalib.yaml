@@ -1,0 +1,79 @@
+# Run A inDomainCalib - plan A: declared kernel calibrated on J/psi+Z only (canonical RMS)
+#
+# PLAN A (user decision 2026-10-19). Calibrate the single response amplitude on the two in-domain
+# regions (J/psi, Z) and read Upsilon(1S) out of sample. Canonical estimator and calibration point:
+# `docs/width_estimator_decision_2026-10-19.md` (committed 61bbd78).
+#
+#   canonical estimator : variance-consistent conditional RMS
+#                         delivered = sqrt(mean per-event decode variance) == scorecard
+#                         sigma_noise_only; target = required_std = sqrt(var(x)-var(z))
+#   canonical ensembles : full cached splits; calibration on split-1 (val), assessment on split-2
+#   calibration rule    : s* = geometric mean of the J/psi and Z implied scales from split-1
+#   s*                  : 0.7405882545  (J/psi 0.7217677, Z 0.7598996; split-1)
+#   split-2 expectation : canonical ratio J/psi 1.0345 [1.0188,1.0539], Z 0.9631
+#                         [0.9585,0.9673]; worst 3.7% -> both inside [0.9,1.1]
+#   Upsilon 1S OOS      : 0.6693 x CMS (structural-response prediction at s*; ~33% narrow)
+#
+# HOW THE AMPLITUDE IS FROZEN. The calibrated amplitude is baked into the DECLARED kernel tables
+# (all twelve |eta| offsets and slopes multiplied by s*), exactly the pattern the project already
+# uses for the hand calibration (cms_Joint_runH_kneeAmp.yaml = kneeStd tables x 1.10). The
+# structured_scale route (one trainable scalar pinned to a 2e-6 band) was tried first and rejected:
+# a parameter pinned by its clamp receives no gradient and the trainer's parameter-activity guard
+# (CLAUDE section 6 / memory 1.45) correctly refuses it as a dead branch, so a frozen amplitude
+# must be declared as kernel tables rather than kept as an unreachable trainable.
+#
+# INFORMATION DISCIPLINE. The calibration uses only split-1 x/z marginals (no Upsilon, no split-2).
+# Upsilon is read only after the amplitude is frozen. The kernel SHAPE was fitted on J/psi+Z only
+# (its provenance: "Upsilon was NOT a fit target"), so the Upsilon 1S readout is a genuine
+# out-of-sample check of the calibrated response.
+#
+# WHAT IS AND IS NOT CLAIMED. Claimed: the single response amplitude is determined by CMS in-domain
+# width data under the canonical estimator, delivering both in-domain widths inside the band on
+# split-2. Not claimed: that the response extrapolates to Upsilon 1S (the measured prediction is
+# 0.669, i.e. it does not); nor that the amplitude is learned by the training objective.
+#
+# WIDTH DOES NOT DEPEND ON TRAINING. The decoder is fully structural (identity mean + kernel noise),
+# so the trained checkpoint's response equals the declared one; the run produces the
+# checkpoint/readout artifacts and any encoder-side claims, not the width.
+extends: cms_Joint_runH_kneeStdMEANOFF.yaml
+
+run_label: "Run A inDomainCalib - declared kernel calibrated in-domain (canonical RMS, s*=0.740588), Upsilon out of sample"
+run_name: Run_A_inDomainCalib
+
+model:
+  decoder_noise_overrides:
+    core_sigma_floor_spec:
+      eta_bins: [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4]
+      linear_offset: [0.0044930223, 0.0051035197, 0.0060595524, 0.006654315, 0.0069238666, 0.0066480262]
+      linear_slope: [0.0007664767, 0.0008706231, 0.0010337153, 0.0011351774, 0.0011811609, 0.0011341046]
+      knee_pt_gev: 20.0
+      tail_ratio: 0.25
+      sigma_cap: 0.25
+      pt_max_gev: 200
+      form: >-
+        sigma_logpT = scale * (offset(eta) + slope(eta) * max(0, pT - knee_pt_gev))
+      provenance:
+        method: >-
+          the shipped H_kneeStd kernel tables multiplied by s* = 0.7405882545, the plan-A
+          in-domain calibration point (canonical variance-consistent RMS estimator; calibrated
+          on split-1 J/psi+Z, geometric-mean rule; split-2 expectation 1.0345 / 0.9631).
+        source: C:/Users/AhrixMarin/Desktop/otus_program/docs/otus/docs/width_estimator_decision_2026-10-19.md
+        calibration_split: split-1 (val)
+        assessment_split: split-2 (test)
+        split2_expected_canonical_ratio: {jpsi: 1.0345, z: 0.9631}
+        upsilon_1s_expected: 0.6693
+        supersedes: >-
+          the current declared amplitude 1.10, whose canonical in-domain ratios are 1.5401 (J/psi)
+          and 1.4374 (Z) on split-2 - i.e. the old declaration is much wider than the CMS
+          in-domain width targets under the canonical convention.
+
+comparison:
+  baseline_run: Run_H_kneeStdMEANOFF
+  controlled_change: >-
+    The declared kernel amplitude: all twelve numbers scaled by s* = 0.740588 instead of the
+    hand 1.10 (Run_H_kneeAmp). Shape, knee, tail ratio, data, loss, schedule and selection are
+    inherited unchanged; no structured-scale parameter is used (the amplitude is declared).
+  not_claimed: >-
+    Does not claim an extrapolating response (Upsilon 1S is predicted at 0.669 x CMS and is
+    reported as a genuine out-of-sample failure), does not claim the marginal objective learns the
+    amplitude, and does not use Upsilon or split-2 in the calibration.

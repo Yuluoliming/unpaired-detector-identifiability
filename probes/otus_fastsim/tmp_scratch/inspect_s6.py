@@ -1,0 +1,10 @@
+import json, pathlib
+p = pathlib.Path("C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/T7b/S6_eval/B0__val.json")
+o = json.loads(p.read_text(encoding="utf-8"))
+print("model:", json.dumps(o.get("model", {}).get("name")), "| dataset:", json.dumps({k: (o.get("dataset") or {}).get(k) for k in ("name","kind","split","record","cut")}))
+print("cuts:", list((o.get("evaluations") or {}).keys()), "| git:", (o.get("git") or {}).get("commit"), (o.get("git") or {}).get("dirty"))
+q = pathlib.Path("C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/T7b/S6_eval/B0__12354.json")
+o2 = json.loads(q.read_text(encoding="utf-8"))
+print("cross model:", json.dumps(o2.get("model", {}).get("name")), "| dataset:", json.dumps({k: (o2.get("dataset") or {}).get(k) for k in ("name","kind","split","record","cut")}))
+print("speed json:", pathlib.Path("C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/T7b/S7b_baseline_speed_v12.json").exists())
+print("s10:", pathlib.Path("C:/Users/AhrixMarin/Desktop/otus_program/studies/otus_fastsim/verify/T7b/S10_export_speed.json").exists())

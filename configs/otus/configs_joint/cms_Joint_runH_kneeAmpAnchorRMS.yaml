@@ -1,0 +1,74 @@
+# Run_H_kneeAmpAnchorRMS - the anchor on the functional the peak actually follows.
+#
+# Section 1.58: the anchor bound correctly (J/psi ratio 0.985, Z 0.938) and
+# delivered a 1S peak 39 % too wide (1.392x CMS). The cause was the factor linking
+# a per-muon log-pT resolution to the observable: the old G = 0.705 linked it to
+# a ROBUST mass width, while CMS reports and the experiment measures a
+# GAUSSIAN-EQUIVALENT PEAK width.
+#
+# TWO independent corrections were needed, and the first hypothesis was wrong:
+#
+# (1) THE FACTOR WAS ALREADY RIGHT. A dimensional F = 6.31 measured at the
+#     Upsilon prior gave the Z region a target of 0.457 - a 46 % per-muon
+#     resolution - and collapsed the Z ratio to 0.136 when tried. The correct form
+#     is the dimensionless sigma_l = A * within_std / mass, and solving A from
+#     the arm known to be correct gives A = 1.434, against the 1/0.705 = 1.418 the
+#     project already used. A 1 % difference, so the functional-mismatch
+#     hypothesis of section 1.58 is REFUTED: the target was never the problem.
+#
+# (2) THE FUNCTIONAL WAS THE PROBLEM. Measured on two arms whose peaks are known
+#     independently:
+#         arm                mean/target   RMS/target   measured peak / CMS
+#         kneeAmp (correct)     0.706        0.998          0.995
+#         anchor w = 20         0.969        1.371          1.392
+#     The batch RMS tracks the peak to 1 %; the per-event MEAN is uncorrelated
+#     with it and moves the wrong way. The old anchor penalised the mean, which is
+#     why the weight-20 arm reported ratio 0.985 while delivering a 39 %-too-wide
+#     peak. The anchor now penalises log(batch RMS) - log(target).
+#
+# VALIDATION against the arm known to be correct: Run_H_kneeAmp (hand-calibrated
+# kernel, 1S peak 0.995x CMS) injects 0.012795 at the Upsilon prior and the
+# corrected target there is 0.013378, a ratio of 0.956. Under the old factor the
+# same comparison was 0.791 - the error this arm removes.
+#
+# ONE CONTROLLED CHANGE versus cms_Joint_runH_kneeAmpAnchorStrong.yaml: the anchor
+# factor. Weight stays 20.0; parameterisation, data, schedule and selection are
+# inherited.
+#
+# Pre-declared readout:
+#   Primary: the component-resolved 1S peak sigma ratio in [0.95, 1.05]
+#     (AnchorStrong read 1.392; the hand-calibrated reference reads 0.995).
+#   Primary: both anchor ratios in [0.90, 1.10].
+#   Regression: J/psi within-z ratio inside (0.8, 1.25).
+#   Note the Upsilon target is derived from the SAME measured width the peak is
+#   compared against, so this is a consistency check rather than an independent
+#   measurement of the response.
+
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpAnchorRMS - anchor on the batch RMS, the functional the peak follows"
+run_name: Run_H_kneeAmpAnchorRMS
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+    width_anchor_weight: 20.0
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+comparison:
+  baseline_run: Run_H_kneeAmpAnchor
+  controlled_change: >-
+    The stage declares width_anchor_weight = 1.0, so the self-derived, per-region
+    width anchor enters the training loss. Every other field is inherited.
+  not_claimed: >-
+    Does not claim the weight 1.0 is optimal - the raw deviation is reported in
+    history.json so the contribution can be judged against the other terms. Does
+    not claim the derived target is exact: G is measured to 1.8 % between J/psi
+    and Upsilon, and the Z target inherits the E-versus-F estimator ambiguity of
+    26 % recorded in section 1.52.

@@ -1,0 +1,32 @@
+# Run H kneeAmpTrain seed replication - s1 of 5
+#
+# ONE controlled change versus cms_Joint_runH_kneeAmpTrain.yaml: the training
+# seed (1). Data, loss, schedule, model, epochs, kernel spec, checkpoint
+# selection and preprocessing are inherited unchanged.
+#
+# WHY. The single-seed result "the marginal objective drives the decoder
+# amplitude down and the component-resolved Upsilon 1S peak lands at 0.782x CMS"
+# (memory 1.48-1.49, measured at the stage-1 best checkpoint) has never been
+# checked across training seeds. This is the pre-declared seed replication of
+# C:/Users/AhrixMarin/Desktop/otus_program/docs/otus/docs/known_k_information_plan_2026-10-17.md section 3 Q4.
+#
+# PRE-DECLARED READ (fixed before any seed runs; the memory 1.69 convention):
+#   component-resolved Upsilon 1S peak / CMS 84.42 MeV at each arm's stage-1 best
+#   checkpoint, whole-prior decode, component selected AFTER decoding,
+#   continuum-reweighted prior.
+#   SUCCESS (robust negative): all five seed ratios < 0.85.
+#   FAILURE (single-seed claim not robust): any seed ratio >= 0.95.
+#
+# PARENT SEED, source-verified: the parent chain (cms_Joint_runH_kneeAmpTrain ->
+# runH_kneeStdMEANOFF -> runH_kneeStd -> ... -> runA) inherits `seed: 1701` from
+# cms_Joint_runA.yaml, confirmed in
+# C:/Users/AhrixMarin/Desktop/otus_program/studies/otus/outputs/cms_Joint/Run_H_kneeAmpTrain/config.resolved.json. This replication
+# uses fresh seeds 1..5, so the original 1701 run stays as the published
+# single-seed reference and is reported alongside the five new ratios.
+#
+# Budget: 20 epochs, stage 1 only (~26-30 min each on the local RTX 4080).
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpTrain - seed replication s1/5 (decoder kernel amplitude trainable)"
+run_name: Run_H_kneeAmpTrain_s1
+seed: 1

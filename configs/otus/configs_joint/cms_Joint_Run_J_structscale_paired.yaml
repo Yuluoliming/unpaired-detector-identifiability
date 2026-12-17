@@ -1,0 +1,89 @@
+# Run J structscale_paired - structscale + a paired-calibration reconstruction term
+#
+# The second half of plan A2 (C:/Users/AhrixMarin/Desktop/otus_program/docs/otus/docs/known_k_information_2026-10-17.md sections
+# 6.6-6.7; memory.md section 1.74): keep the full unpaired objective, KEEP the
+# declared-calibration amplitude initialisation of cms_Joint_Run_J_structscale.yaml,
+# and add a SMALL paired reconstruction term on a calibration sample. Q5 found the
+# forward width fixable with ~1000 pairs once the objective composition is right;
+# Q7/Q8 then showed the binding ingredient is the amplitude START POINT plus a
+# paired NLL, and that the marginal weight is numerically inert.
+#
+# WHAT CHANGES versus cms_Joint_Run_J_structscale.yaml: exactly one block,
+# `paired_calibration`. Everything else (kernel shape, amplitude init 1.10, data,
+# loss, schedule, selection) is inherited.
+#
+# THE LOSS FORM: `lognormal_logpt`. Per muon, with
+#
+#     delta = log pT(reco x) - log pT(decoder mean output for the paired truth z)
+#     sigma = the model's CURRENT injected per-muon core amplitude for that z
+#             (read through noise_layout.read_sigma, both flow steps in quadrature)
+#
+# the term is the bench-mirroring lognormal NLL
+#
+#     mean_muons [ (delta + sigma^2/2)^2 / (2 sigma^2) + log sigma ]
+#
+# i.e. exactly the Q5/Q7 readout convention (z = (Delta log pT + sigma^2/2)/sigma),
+# including its declared mean-shift term. `form: mse` is also implemented and
+# available, but it is a MACHINERY/DATA-PATH test only: an MSE against a
+# stochastic decoder is minimised by injecting no noise (E[MSE] = bias^2 +
+# Var(injected noise) + cross), so its amplitude gradient pulls DOWN and it does
+# NOT identify sigma. Do not read an amplitude off the MSE form.
+#
+# WHAT THE CALIBRATION SAMPLE IS - AND IS NOT. `pilot_delphes/calibration/
+# delphes_pairs_calib.h5` is a DECLARED DELPHES SURROGATE (see its README):
+# Delphes 3.5.1 on the project's pinned pilot card, freshly generated truth
+# (seed 20261018), jpsi / upsilon1s / z groups, per-event matching and a
+# deterministic 70/10/20 split. Its absolute momentum resolution is the upstream
+# Delphes CMS-card smearing, measured to be ~1.5x the per-muon amplitude the CMS
+# J/psi and Z mass widths require (memory section 1.51). Therefore:
+#
+#   * this arm exercises and validates the paired-calibration MACHINERY and the
+#     end-to-end data path. It must NOT be used to set the CMS amplitude;
+#   * the loader consumes jpsi and z only (`groups: [jpsi, z]`),
+#     match_status == 0 and split == 0 (4843 pairs available; capped at 2000).
+#     The upsilon1s group IS PRESENT IN THE FILE BUT IS DELIBERATELY NOT
+#     CONSUMED, because Run H's holdout contract keeps Upsilon out of training,
+#     tuning and selection. misspec_* control groups are likewise not consumed;
+#   * the future real use is a small CMS-SIMULATION paired sample, not Delphes.
+#
+# Pre-declared readout (fixed BEFORE the run):
+#   Primary, mechanism: `train.paired_calibration_loss` and its weighted
+#     contribution appear in history.json every epoch, the pair count is the
+#     configured batch, and the activity guard passes.
+#   Primary, direction: on the Delphes surrogate the NLL should pull the
+#     structured scalar UP from 1.10 toward the Delphes resolution (~1.5x the
+#     CMS-required amplitude per the README). That demonstrates the amplitude is
+#     identified by paired information; it is NOT a CMS calibration.
+#   Regression: the unpaired validation losses must stay in the structscale arm's
+#     band (Q5 measured the paired term as marginal-non-inferior).
+#   Not-claimed: no CMS amplitude is set here, and no Upsilon information is used.
+#
+# Budget: 20 epochs, stage 1 only (inherited). One controlled change versus
+# cms_Joint_Run_J_structscale.yaml: the paired-calibration term.
+extends: cms_Joint_Run_J_structscale.yaml
+
+run_label: "Run J structscale_paired - declared calibration amplitude + paired calibration term (Delphes surrogate, machinery only)"
+run_name: Run_J_structscale_paired
+
+paired_calibration:
+  enabled: true
+  path: C:/Users/AhrixMarin/Desktop/otus_program/studies/otus/pilot_delphes/calibration/delphes_pairs_calib.h5
+  weight: 1.0
+  n_events: 2000
+  batch: 256
+  space: standardized
+  form: lognormal_logpt
+  groups: [jpsi, z]
+  split: 0
+  matched_only: true
+
+comparison:
+  baseline_run: Run_J_structscale
+  controlled_change: >-
+    Adds the config-gated paired-calibration reconstruction term (lognormal NLL
+    on per-muon log-pT, sigma read from the model's own injected core amplitude)
+    on jpsi + z pairs from the declared Delphes surrogate calibration sample.
+  not_claimed: >-
+    The calibration sample is Delphes, not CMS; this arm demonstrates the
+    machinery and cannot set the CMS response amplitude. Upsilon pairs exist in
+    the file but are deliberately not consumed.

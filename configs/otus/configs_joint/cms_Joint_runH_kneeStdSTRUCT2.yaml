@@ -1,0 +1,96 @@
+# Run H kneeStdSTRUCT2 - structured DECODER mean map, free ENCODER mean map
+#
+# One controlled change versus cms_Joint_runH_kneeStd.yaml: the decoder's learned
+# MLP mean map is replaced by a FIXED, fitted, per-|eta|-bin log-pT offset (three
+# numbers per muon). The encoder keeps its learned mean map, because hard-wiring
+# it to the decoder's negation was measured to stop the encoder fitting the prior
+# (see below). Everything else - data, loss coefficients, schedule, kernel spec,
+# selection rule - is inherited unchanged.
+#
+# Why the decoder only. The 2026-10-13 diagnosis is entirely about the DECODER:
+# in this chain `decoder_noise_overrides.freeze_noise_amplitude: true` makes the
+# decoder's mean map its only trainable channel, and the only thing fitting it is
+# `x_sim_loss`, whose x and z batches are drawn independently
+# (joint_trainer.py:311-324). The encoder is a different object (it must fit the
+# prior, and its failure mode is the separately-recorded M1), so this arm changes
+# the decoder and leaves the encoder alone.
+#
+# First attempt (Run_H_kneeStdSTRUCT, killed at epoch 11 by its own readout):
+# with BOTH mean maps replaced by the fitted table and the encoder's table set to
+# the negation, `jpsi_z_loss` (the encoder's prior fit) sat at 4.25 from epoch 3
+# and never moved, against 1.69 for the free-encoder MEANOFF arm, so the arm
+# plateaued at train loss 3.55 versus MEANOFF's 2.28. The encoder's job is not to
+# be the decoder's negation; it is to map the detector distribution onto the
+# prior, and a hard-wired tiny offset cannot do that. Recorded so the negative is
+# not re-run.
+#
+# The coefficients come from `scripts_joint/structured_mean_map_fit.py`, fitted on
+# the P1a paired Delphes TRAIN split and scored on its disjoint TEST split; they
+# are the balanced mean of the J/psi and Z tables, matching how the model's own
+# condition statistics are balanced across regions. Upsilon is never used. This is
+# the "unpaired training + a small amount of independent paired calibration
+# information" tier: the coefficient is a frozen constant in the config and
+# `train_joint_epoch` still draws x and z independently.
+#
+# DISCLOSURE. The reference is Delphes, not CMS, so the table encodes the Delphes
+# card's own calibration residual (1e-3 in log pT, ~2 % of the response's
+# conditional width, and the whole decoder mean map in this arm).
+#
+# Pre-declared readout (fixed BEFORE the run; same estimator as the baselines):
+#   Primary, conditional (P1a bench, 0.10 sigma_ref): the bias must stay inside
+#     tolerance at all three scales as MEANOFF does (J/psi 0.0150, Upsilon 0.0116,
+#     Z 0.0055), and the mean-map error must stay below ~1 sigma_ref.
+#   Primary, objective: the in-domain stage-1 train loss at 20 epochs should sit
+#     BETWEEN MEANOFF (2.278) and kneeStd (1.872), because a structured map
+#     recovers a little of the marginal fit and nothing else. A loss at or above
+#     MEANOFF means the table buys nothing at all.
+#   Primary, width: the decoded J/psi mass robust half-width must stay near 0.140
+#     (MEANOFF 0.1402, kneeStd 0.1392, reference 0.1403).
+#   Falsifier: bias outside 0.10 sigma_ref at J/psi or Z, where the table was
+#     fitted, means the construction is wrong rather than the capacity.
+#
+# Budget: 20 epochs, stage 1 only (~27 min). Stages 2-3 disabled for the same
+# reason as MEANOFF: same three terms, same weights, only the noise multipliers
+# differ.
+extends: cms_Joint_runH_kneeStd.yaml
+
+run_label: "Run H kneeStd STRUCT2 - structured decoder mean map, free encoder"
+run_name: Run_H_kneeStdSTRUCT2
+
+model:
+  mean_mode: structured_decoder_only
+  mean_eta_edges: [0.0, 0.5, 1.5, 2.4]
+  # mean_table[coordinate][eta bin]; coordinates are
+  # [log pT-, eta-, phi-, log pT+, eta+, phi+]. Only the two log-pT coordinates
+  # carry a table; the face coordinates are empty (no coherent shift).
+  mean_table:
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+  encoder_noise_overrides:
+    # Explicitly keep the ENCODER's learned mean map: `mean_mode` is a model-wide
+    # default, and only the decoder is being structured in this arm.
+    mean_mode: neural
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+comparison:
+  baseline_run: Run_H_kneeStd
+  controlled_change: >-
+    model.mean_mode: structured_decoder_only with a fitted 3-number per-|eta|
+    table replacing the decoder's learned mean head. The encoder, the noise
+    kernel, the loss, the schedule and the selection rule are unchanged.
+  not_claimed: >-
+    Does not claim the table transfers to CMS (fitted on Delphes), does not claim
+    the width axis closes (the kernel's job), and does not touch the encoder
+    direction (M1).

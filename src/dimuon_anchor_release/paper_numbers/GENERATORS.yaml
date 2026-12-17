@@ -1,0 +1,10 @@
+files:
+  docs/paper_numbers/checkpoint_arch_v26.json:
+    script: code/tools/derive_checkpoint_arch.py
+    inputs:
+      - results/ml/neural_response_v26_meanlim.pt
+      - results/ml/frozen_testset_replay.json
+  docs/paper_numbers/closure_split_v26.json:
+    script: code/tools/derive_closure_split.py
+    inputs:
+      - results/ml/same_estimator_rerun.json

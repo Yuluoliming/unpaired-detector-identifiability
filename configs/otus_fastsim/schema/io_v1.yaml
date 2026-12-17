@@ -1,0 +1,119 @@
+# io_v1 — input/output contract of the otus-fastsim single-muon response model.
+#
+# One row per generated muon. The model maps gen-level (q, pT, eta, phi) plus
+# caller-supplied standard-normal noise z to reco-level (q, pT, eta, phi) and an
+# applicability bit mask. This file is the single source of truth for dtypes,
+# shapes, validity bounds and flag bits; Python code reads it, never duplicates it.
+schema_version: io_v1
+schema_id: otus_fastsim.io
+description: >-
+  Deterministic map (given z) from generated single-muon kinematics to reconstructed
+  kinematics plus an applicability bit mask. Noise is an input, not an internal draw,
+  so a fixed z makes torch and onnxruntime outputs comparable bit by bit.
+
+inputs:
+  - name: q
+    dtype: int8
+    shape: [N]
+    unit: none
+    description: generated muon charge
+    allowed_values: [-1, 1]
+  - name: pt
+    dtype: float32
+    shape: [N]
+    unit: GeV
+    description: generated transverse momentum
+    constraint: "> 0"
+  - name: eta
+    dtype: float32
+    shape: [N]
+    unit: none
+    description: generated pseudorapidity
+  - name: phi
+    dtype: float32
+    shape: [N]
+    unit: rad
+    domain: "(-pi, pi]"
+    description: generated azimuth, folded into (-pi, pi] on input
+
+noise:
+  - name: z
+    dtype: float32
+    shape: [N, 3]
+    distribution: standard normal (i.i.d.)
+    description: >-
+      Caller-supplied noise. With z fixed the output is deterministic, which is what
+      makes the torch/onnxruntime parity test possible.
+
+variant:
+  dtype: int32
+  scalar: true
+  implemented: [0]
+  semantics: >-
+    0 selects the nominal model. A signed integer reserves "the i-th non-identifiable
+    direction, +-1 sigma". v1 implements 0 only and raises for any other value.
+
+outputs:
+  - name: pt_reco
+    dtype: float32
+    shape: [N]
+    unit: GeV
+    description: reconstructed transverse momentum
+  - name: eta_reco
+    dtype: float32
+    shape: [N]
+    unit: none
+    description: reconstructed pseudorapidity
+  - name: phi_reco
+    dtype: float32
+    shape: [N]
+    unit: rad
+    domain: "(-pi, pi]"
+    description: reconstructed azimuth
+  - name: q_reco
+    dtype: int8
+    shape: [N]
+    description: reconstructed charge; v1 returns the input charge unchanged
+  - name: flags
+    dtype: uint8
+    shape: [N]
+    description: applicability bit mask, see flags.bits
+
+residual:
+  components: [r_k, d_eta, d_phi]
+  definition:
+    r_k: "pt_gen / pt_reco - 1"
+    d_eta: "eta_reco - eta_gen"
+    d_phi: "wrap_to_pi(phi_reco - phi_gen)"
+  inverse:
+    pt_reco: "pt_gen / (1 + r_k)"
+    eta_reco: "eta_gen + d_eta"
+    phi_reco: "wrap_to_pi(phi_gen + d_phi)"
+  invalid_condition: "r_k <= -1"
+  invalid_output_convention: >-
+    When r_k <= -1 the reco pT is set to 0 and flags bit 3 is raised; this keeps every
+    returned number finite.
+
+validity:
+  pt_min_gev: 3.5
+  pt_max_gev: 200.0
+  abs_eta_max: 2.4
+  note: >-
+    Defined on generated quantities. Outside this box the API still returns results and
+    flags, and raises a Python warning at the interface level.
+
+flags:
+  dtype: uint8
+  bits:
+    - bit: 0
+      name: pt_below_min
+      condition: "pt < 3.5 GeV"
+    - bit: 1
+      name: pt_above_max
+      condition: "pt > 200 GeV"
+    - bit: 2
+      name: eta_outside
+      condition: "|eta| >= 2.4"
+    - bit: 3
+      name: invalid
+      condition: "illegal input (q not +-1, pt <= 0, non-finite value) or r_k <= -1"

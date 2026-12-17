@@ -1,0 +1,10 @@
+﻿import pymupdf, re
+doc = pymupdf.open("C:/Users/AhrixMarin/Desktop/otus_program/paper/dimuon_anchor/paper/main.pdf")
+t = doc[0].get_text()
+t = re.sub(r"\s+", " ", t)
+i = t.find("We ask how much")
+j = t.find("Detector response models")
+print("abstract start found at:", "We ask how much" in t)
+k = t.lower().find("abstract")
+print(repr(t[k:k+1500]))
+doc.close()

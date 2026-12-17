@@ -1,0 +1,22 @@
+import numpy as np, json
+z = np.load("D:/otus_program_data/otus_fastsim/priors/ups1s_v1.npz")
+ks = list(z.keys())
+print("n_keys", len(ks))
+print("keys", ks[:6], "...")
+pref = [k for k in ks if k.startswith("ups1s__")]
+print("n_prefixed", len(pref), "n_plain", len(ks)-len(pref))
+d = {c: z["ups1s__"+c] for c in ("m","pt","y","pt1","eta1","phi1","q1","pt2","eta2","phi2","q2")}
+print("dtypes", sorted(set(str(v.dtype) for v in d.values())))
+print("n", d["m"].size)
+print("m", float(d["m"].min()), float(d["m"].max()), float(d["m"].mean()))
+print("m<9.3 frac", float((d["m"]<9.3).mean()), " m>9.48 frac", float((d["m"]>9.48).mean()))
+print("q1xq2 all -1:", bool(np.all(d["q1"]*d["q2"]==-1)), " q1=+1 frac", float((d["q1"]>0).mean()))
+print("pt", float(d["pt"].min()), float(np.median(d["pt"])), float(d["pt"].max()))
+print("|y| max", float(np.abs(d["y"]).max()), " y med", float(np.median(np.abs(d["y"]))))
+print("mu pt min", float(min(d["pt1"].min(), d["pt2"].min())), " |eta| max", float(max(np.abs(d["eta1"]).max(), np.abs(d["eta2"]).max())))
+px = d["pt1"]*np.cos(d["phi1"]) + d["pt2"]*np.cos(d["phi2"])
+pyv = d["pt1"]*np.sin(d["phi1"]) + d["pt2"]*np.sin(d["phi2"])
+dpt = np.hypot(px, pyv)
+print("pt vs vector-sum: max abs diff", float(np.abs(dpt-d["pt"]).max()), " rel med", float(np.median(np.abs(dpt-d["pt"])/np.maximum(d["pt"],1e-9))))
+print("plain==prefixed:", bool(np.array_equal(z["m"], z["ups1s__m"])))
+# phi closure / deta-dphi sanity: how many pairs have dphi near 0 (collinear)

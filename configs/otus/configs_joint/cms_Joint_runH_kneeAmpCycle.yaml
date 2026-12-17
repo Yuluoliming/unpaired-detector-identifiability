@@ -1,0 +1,87 @@
+# Run_H_kneeAmpCycle - the NON-COMPETING constraint, on the encoder side.
+#
+# WHY THIS IS THE LAST UNTESTED ROUTE. Five arms of this goal (sections 1.58-1.61)
+# established that every instrument which constrains a quantity the marginal
+# objective also constrains ends up FIGHTING it, and the objective wins: with no
+# constraint the injected amplitude lands at 0.787 of the target, the
+# conditional discriminator at 0.733, the anchors anywhere from 0.88 to 1.37 by
+# weight. The one arm that delivers the correct peak is the hand-calibrated
+# kernel, which never learned its amplitude at all.
+#
+# Measured on five arms, the injected per-muon sigma and the delivered 1S peak
+# correspond one-to-one and monotonically over a factor 1.87:
+#
+#     injected / target   delivered peak / CMS
+#     1.371               1.392      anchor, mean functional
+#     0.998               0.995      hand-calibrated kernel
+#     0.883               0.752      anchor, RMS functional
+#     0.787               0.788      free
+#     0.733               0.740      conditional discriminator
+#
+# So the narrowing is a property of the objective, not of any of those three
+# instruments. The remaining question is whether it can be avoided by
+# constraining a DIFFERENT quantity instead of the same one harder.
+#
+# THE ENCODER IS THAT QUANTITY. `z_cycle_loss` is `encode(decode(z)) ~ z`, i.e.
+# consistency of the encoder as the decoder's inverse. Section 1.30 measured the
+# encoder's per-event error at 4.9 sigma_ref with a std of 15.4 while the round
+# trip reads 14.0 - **the marginal objective is blind to it by construction**,
+# because a pooled distance between the decoded and observed x is invariant under
+# remixing the deterministic and stochastic parts of the response. A term on the
+# encoder therefore does not compete with the marginals for the same degrees of
+# freedom.
+#
+# It is already implemented and has never been switched on in this line: the
+# stage key is `zeta` (`joint_trainer.py:256`,
+# `z_cycle_weight = float(stage.get("zeta", 0.0))`), and no config in the
+# Run_H_kneeAmp family declares it. `cycle_decoder_noise: zero` is inherited,
+# so the cycle is evaluated with the decoder's noise off and constrains the
+# deterministic map only.
+#
+# ONE CONTROLLED CHANGE versus cms_Joint_runH_kneeAmpTrain.yaml: the stage
+# declares `zeta > 0`. The bounded multiplicative amplitude, the stripped mean
+# map, the kernel tables, the data, the schedule and the selection rule are
+# inherited.
+#
+# Pre-declared readout, and the one that decides the goal's question:
+#   Primary: the component-resolved 1S peak sigma ratio. The competing mechanisms
+#     land at 1.392 / 0.752 / 0.740 / 0.788 and the correct reference is 0.995.
+#     PASS: the ratio moves TOWARD 1.0 relative to the free arm's 0.788, i.e.
+#     inside [0.85, 1.05]. That would show the narrowing is avoidable by
+#     constraining a different quantity.
+#     FAIL: the ratio stays at or below 0.79. Then the narrowing is intrinsic to
+#     the objective and no constraint placement fixes it.
+#   Secondary: the anchor-free amplitude ratio on the Upsilon prior; the free arm
+#     reads 0.787 of target.
+#   Mechanism: `z_cycle_loss` must fall, i.e. the term must actually act.
+#   Regression: J/psi within-z ratio inside (0.8, 1.25).
+#
+# Budget: 20 epochs, stage 1 only (~30 min).
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpCycle - encoder cycle constraint, a quantity the marginals cannot see"
+run_name: Run_H_kneeAmpCycle
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+    zeta: 1.0
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+comparison:
+  baseline_run: Run_H_kneeAmpTrain
+  controlled_change: >-
+    The stage declares zeta = 1.0, so `z_cycle_loss` - encode(decode(z)) ~ z, the
+    encoder's consistency as the decoder's inverse - enters the training loss.
+    Nothing else changes.
+  not_claimed: >-
+    Does not claim zeta = 1.0 is the right weight. Does not claim the encoder is
+    the only non-competing quantity; it is the one the code already implements
+    and the one whose blindness to the marginal objective is measured
+    (section 1.30).

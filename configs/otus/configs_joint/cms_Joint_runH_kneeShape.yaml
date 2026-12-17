@@ -1,0 +1,104 @@
+# Run H kneeShape - the kernel's |eta| dependence refitted to the DELECTOR's own law
+#
+# One controlled change versus cms_Joint_runH_kneeStdMEANOFF.yaml: the six
+# per-|eta| (offset, slope) pairs of the decoder noise kernel are replaced by a
+# refit against the Delphes card's own declared resolution law. Everything else -
+# data, loss, schedule, stages, selection rule - is inherited.
+#
+# Why (section 1.39, artifact-measured). The shipped kernel's amplitude is FLAT in
+# |eta| where the detector's is steep. Measured against the Delphes paired sample,
+# kernel/measured by |eta| bin:
+#
+#   |eta| 0.0-0.5 : 0.749 (J/psi)  2.843 (Z)  0.648 (Upsilon)
+#   |eta| 0.5-1.5 : 0.680          2.456      0.545
+#   |eta| 1.5-2.4 : 0.469          1.495      0.385
+#
+# The card's per-muon sigma rises 0.0100 -> 0.0150 -> 0.0252 across those bins
+# (2.5x); the shipped kernel rises 1.57x. That is a SHAPE error, so no single
+# rescale can fix it - confirmed in step 1: one global scale leaves a relative rms
+# residual of 0.549 against the card, while refitting offset and slope per |eta|
+# reaches 0.0093.
+#
+# THE FIT USES NO UPSILON INFORMATION, AND NO J/PSI OR Z INFORMATION EITHER. The
+# target is the card's analytic detector model
+# `sigma(pT, |eta|) = sqrt(a^2 + (b pT)^2)` with its published per-|eta| (a, b) -
+# a pure detector resolution model carrying no resonance, no mass scale and no
+# process. Fitting to it therefore injects zero information about any of the three
+# scales, and the Upsilon decode test stays a genuine out-of-sample check. The
+# fitted numbers are also independent of the sample: scoring them on the Delphes
+# pairs (a sample the fit never saw) gives kernel/measured of 0.954-1.125 (J/psi),
+# 0.945-1.098 (Z) and 0.954-1.117 (Upsilon) per |eta| bin, against 0.385-2.843 for
+# the shipped kernel.
+#
+# Provenance of the numbers: `scripts_joint/kernel_shape_refit.py`,
+# `outputs/cms_Joint/kernel_shape_refit/kernel_shape_refit.json`. The fitted law
+# keeps the shipped functional form `offset(|eta|) + slope(|eta|) * max(0, pT - knee)`
+# with knee = 20 GeV, so this is a re-parameterisation of the existing kernel, not
+# a new model.
+#
+# DISCLOSURE. Delphes is a fast detector simulation, so the card's law is not CMS's
+# measured resolution. At the Z scale the project has a real CMS full-simulation
+# reference (record 12353) and the card agrees with it to 0.974 in the robust
+# estimator, which is why this fit is defensible at all; at the low-mass scales no
+# such reference exists and the card is the best available detector model.
+#
+# Pre-declared readout (fixed BEFORE the run; all read-only evaluations after):
+#   Primary, the axis this arm exists for: the component-resolved 1S peak width
+#     ratio must move from the shipped 0.906-0.918 toward 1.0, i.e. into
+#     [0.95, 1.05]. The shipped kernel reads 0.906; the refit predicts ~1.0.
+#   Primary, position: the 1S median minus our CMS fit must not degrade from the
+#     shipped +4.9 MeV, i.e. stay within +-15 MeV.
+#   Mechanism: the decoded per-muon conditional scatter must rise by about 1.45x
+#     at the Upsilon scale (shipped injection 0.0118 against a measured 0.01725).
+#   Regression guard: the J/psi within-z mass width must NOT blow past the data.
+#     The shipped kernel reads 0.754 of the required within-z width; a kernel
+#     1.45x wider implies roughly 1.09, still inside the (0.8, 1.25) gate band.
+#     If it lands outside, the amplitude change is too large at that scale.
+#   Falsifier: if the 1S ratio does not move while the injected scatter demonstrably
+#     does, then the peak width is not set by the kernel amplitude and the whole
+#     kernel branch needs to be re-derived from the encoder side instead.
+#
+# Budget: 20 epochs, stage 1 only (~27 min at 79 s/epoch). Stages 2-3 disabled for
+# the same reason as the other arms in this line.
+extends: cms_Joint_runH_kneeStdMEANOFF.yaml
+
+run_label: "Run H kneeShape - kernel |eta| shape refitted to the detector's own resolution law"
+run_name: Run_H_kneeShape
+
+model:
+  decoder_noise_overrides:
+    core_sigma_floor_spec:
+      # Refit against sqrt(a^2 + (b pT)^2); the kernel's own |eta| binning, knee 20 GeV.
+      eta_bins: [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4]
+      linear_offset: [0.010053, 0.015080, 0.015080, 0.015080, 0.025261, 0.025261]
+      linear_slope: [3.8e-05, 5.7e-05, 5.7e-05, 5.7e-05, 1.8e-04, 1.8e-04]
+      knee_pt_gev: 20.0
+      tail_ratio: 0.25
+      sigma_cap: 0.25
+      pt_max_gev: 200
+      form: >-
+        sigma_logpT = scale * (offset(eta) + slope(eta) * max(0, pT - knee_pt_gev))
+      provenance:
+        method: >-
+          offset and slope refitted per |eta| bin by least squares against the
+          Delphes card's declared sigma = sqrt(a^2 + (b pT)^2), over pT 2-40 GeV,
+          by C:/Users/AhrixMarin/Desktop/otus_program/scripts/otus/scripts_joint/kernel_shape_refit.py
+        source: C:/Users/AhrixMarin/Desktop/otus_program/studies/otus/outputs/cms_Joint/kernel_shape_refit/kernel_shape_refit.json
+        target: the card's analytic detector resolution law
+        information_used: >-
+          detector resolution only; no Upsilon, no J/psi, no Z, no CMS data
+        relative_rms_residual_vs_card: 0.0093
+        supersedes: >-
+          the inherited base shape whose |eta| dependence was never a fit target
+          (provenance: "model-effective linear fit via decode probe")
+
+comparison:
+  baseline_run: Run_H_kneeStdMEANOFF
+  controlled_change: >-
+    The decoder noise kernel's six per-|eta| (offset, slope) pairs, refitted to the
+    detector's declared resolution law. Kernel functional form, knee, tail ratio,
+    freeze setting, data, loss, schedule and selection are inherited unchanged.
+  not_claimed: >-
+    Does not claim the card is CMS's resolution (it is Delphes), does not change
+    the mean map or the encoder, and does not claim the width axis closes until the
+    1S peak is re-measured.

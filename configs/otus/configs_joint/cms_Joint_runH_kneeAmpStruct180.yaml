@@ -1,0 +1,140 @@
+# Run_H_kneeAmpStruct180 - the last untested combination, and the one that decides
+# where the remaining 9 % of the width gap comes from.
+#
+# WHERE WE ARE AFTER THE MEAN-MAP CONTROL.
+#
+# The pair `Run_H_kneeAmpMeanOn` (mean map ON) versus `Run_H_kneeAmpStd180`
+# (stripped), both trainable amplitude at 180 epochs, isolated the mean map at
+# 8.2 % - below the pre-declared 10 % threshold. So the free mean map is NOT the
+# widening channel. But the same round measured something larger and unexplained:
+# with a free mean map the delivered peak is nearly INDEPENDENT of the injected
+# sigma (a factor 4 in sigma moved the peak by 13 %, non-monotonically), while the
+# hand-calibrated arm's peak follows its injected sigma with an rms residual of
+# 2.08 MeV against 34.91 MeV for the free-mean-map arm.
+#
+# WHAT IS ALREADY SETTLED WITHOUT TRAINING, from `Run_H_kneeStdSTRUCT2` (already on
+# disk, 20 epochs, decoder structured mean, encoder learned):
+#
+#   arm        mean map     amplitude   schedule   1S peak/CMS   peak position
+#   kneeStd    FREE         frozen      180 ep       1.202        -81 MeV
+#   kneeAmp    absent       kernel 1.10 20 ep        1.007        +4.5 MeV
+#   STRUCT2    STRUCTURED   frozen      20 ep        0.918        +2.3 MeV
+#   MEANOFF    absent       frozen      20 ep        0.918 / 0.906 +5.4 MeV
+#   MeanOn     FREE         trainable   180 ep       0.938        (this round)
+#   Std180     absent       trainable   180 ep       0.867        (this round)
+#
+# Two readings follow, and both are already evidence rather than hypothesis:
+#
+#   * the STRUCTURED mean and the ABSENT mean are indistinguishable on the 1S peak
+#     (0.918 both) and on every conditional axis of the three-arm table in section
+#     1.41. So the 840k-parameter free mean map is the only broken form, and
+#     replacing it with three numbers fixes the mean-map problem this programme
+#     started from. No new training was needed to learn that;
+#   * the 9 % width deficit survives in BOTH frozen-amplitude arms, so it is not
+#     caused by the mean map's form.
+#
+# WHAT REMAINS UNTESTED, and it is exactly one cell of the table: a STRUCTURED mean
+# combined with a TRAINABLE amplitude at the full 180-epoch schedule. Every arm so
+# far varies two things at once:
+#
+#   STRUCT2 / MEANOFF   structured or absent mean, FROZEN amplitude, 20 epochs
+#   kneeAmpStd180       absent mean, trainable amplitude, 180 epochs
+#   kneeAmpMeanOn       FREE mean, trainable amplitude, 180 epochs
+#
+# This arm is `kneeAmpMeanOn` with the free mean replaced by the structured table,
+# so the pair (this arm, `kneeAmpMeanOn`) isolates the mean map's form at a
+# trainable amplitude, and the pair (this arm, `kneeAmpStd180`) isolates the mean
+# map's presence with the amplitude held.
+#
+# Pre-declared readout, fixed BEFORE the run:
+#   Primary: the component-resolved 1S peak sigma ratio via
+#     `upsilon_component_response_test.py`. Reference points: `kneeAmp` 1.007,
+#     `MeanOn` 0.938, `Std180` 0.867, `STRUCT2` 0.918, `MEANOFF` 0.918 (each on the
+#     continuum-reweighted prior, 20 MeV bins over 9.00-9.90).
+#     INTERPRETATION, all three outcomes informative:
+#       ~0.94, like `MeanOn`   -> the residual gap is the STRUCTURED-MEAN plus
+#         TRAINABLE-AMPLITUDE interaction; the free mean map is not required to
+#         break the sigma-to-width link;
+#       ~0.92, like `STRUCT2`  -> the gap is set by the schedule/amplitude alone
+#         and the mean map is irrelevant at every form, so 180 epochs cannot close
+#         the last 9 % in this parameterisation;
+#       ~1.00, at the reference -> the earlier failures were the free mean map's
+#         doing after all and this is the configuration to build on.
+#   Secondary: the amplitude-ladder rms residual, the diagnostic that does not
+#     depend on any derivation. `kneeAmp` 2.08 MeV (peak genuinely set by injected
+#     sigma), `Std180` 9.44 MeV, `MeanOn` 34.91 MeV. A structured mean should bring
+#     this back toward the small end if the decoupling was the mean map's
+#     conditional structure.
+#   Mechanism: `inactive_parameter_tensors` must be empty, and the mean table's own
+#     parameter count must be 3 per step rather than 840k.
+#   Regression: J/psi within-z ratio inside (0.8, 1.25).
+#
+# NOT A BLOCKER: this arm cannot be skipped past, but neither is it urgent - the
+# mean-map problem this programme opened with is already answered by STRUCT2. This
+# arm decides only the attribution of the final 9 %.
+#
+# Budget: 180 epochs, three stages. Measured on this host with a single arm
+# resident: about 4.5 h.
+extends: cms_Joint_runH_kneeAmpTrain.yaml
+
+run_label: "Run H kneeAmpStruct180 - structured 3-number mean, trainable amplitude, full schedule"
+run_name: Run_H_kneeAmpStruct180
+
+model:
+  # Three numbers per step per side, not 840k. The table is the FORM and the
+  # offsets are plain attributes, so a checkpoint written without them keeps an
+  # unchanged state dict (see CylindricalFlowMap's mean_mode docstring).
+  #
+  # THE VALUES BELOW ARE COPIED FROM `cms_Joint_runH_kneeStdSTRUCT2.yaml`, the arm
+  # that already demonstrated the structured mean is indistinguishable from an
+  # absent one. They are the section-1.41 fit on the P1a paired TRAIN split scored
+  # on the disjoint TEST split, and the eta edges are that fit's own binning. They
+  # are deliberately NOT re-derived here: keeping the mean map bit-identical to
+  # STRUCT2 makes the mean map a controlled quantity rather than a second variable.
+  mean_mode: structured_decoder_only
+  mean_eta_edges: [0.0, 0.5, 1.5, 2.4]
+  # mean_table[coordinate][eta bin]; coordinates are
+  # [log pT-, eta-, phi-, log pT+, eta+, phi+]. Only the two log-pT coordinates
+  # carry a table; the face coordinates are empty (no coherent shift).
+  mean_table:
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+  encoder_noise_overrides:
+    # Explicitly keep the ENCODER's learned mean map, exactly as STRUCT2 does:
+    # `mean_mode` is a model-wide default and only the decoder is being structured.
+    # Without this the encoder's map would be structured too, which is the
+    # `Run_H_kneeStdSTRUCT` arm that failed for a recorded reason.
+    mean_mode: neural
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+  - name: runH_stage2_stochastic_core
+    enabled: true
+    epochs: 80
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.25
+  - name: runH_stage3_stochastic_tail
+    enabled: true
+    epochs: 80
+    core_noise_multiplier: 1.0
+    tail_noise_multiplier: 0.5
+
+comparison:
+  baseline_run: Run_H_kneeAmpMeanOn
+  controlled_change: >-
+    The free neural mean map is replaced by the structured three-number table
+    (mean_mode structured_decoder_only) while the bounded multiplicative amplitude
+    and the 180-epoch three-stage schedule are inherited from Run_H_kneeAmpMeanOn.
+    The mean map's FORM is the single variable against that arm.
+  not_claimed: >-
+    Does not claim the structured table is the physically correct mean map - only
+    that it is the parameterisation that is indistinguishable from an absent mean
+    map on every axis measured so far. Does not claim the 9 % gap will close.

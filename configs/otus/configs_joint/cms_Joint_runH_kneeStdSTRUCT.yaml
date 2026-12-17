@@ -1,0 +1,121 @@
+# Run H kneeStdSTRUCT - the mean map becomes a fitted 3-number table
+#
+# One controlled change versus cms_Joint_runH_kneeStd.yaml: the learned MLP mean
+# map is replaced by a FIXED, fitted, per-|eta|-bin log-pT offset (three numbers
+# per muon), applied by the encoder with the opposite sign so that the
+# composition D(E(x)) is the identity to first order. The head's mean rows are
+# pinned to zero; the noise channel, the loss, the schedule, the data and the
+# selection rule are inherited unchanged.
+#
+# Why (2026-10-13 diagnosis, read-only, all artifact-measured):
+#
+#   * Run_H_kneeStd resolves decoder_noise_overrides.freeze_noise_amplitude: true,
+#     so the mean map is the ONLY trainable decoder channel, and the only thing
+#     that fits it is x_sim_loss, whose x and z batches are drawn independently
+#     (joint_trainer.py:311-324) and whose components are all permutation
+#     invariant (loss.py:1345).
+#   * Switching that learned map off costs 0.28-0.41 loss units and takes the
+#     paired-bench conditional response from 20.9 to 0.21 sigma_ref
+#     (Run_H_kneeStdMEANOFF, this session, 20 epochs).
+#   * On the paired P1a pilot the TRUE conditional mean is a per-|eta| offset of
+#     order 1e-3: three numbers per muon reproduce it to 1.8e-4 sigma_ref on the
+#     held-out split (structured_mean_map_fit.py). The free network's map is 400x
+#     larger than the truth's in the parameter-space cells and is bimodal at its
+#     own tanh saturation (median |.| 23.2 sigma_ref at J/psi).
+#   * The capacity check measured the resolution floor: at the bench's statistics
+#     a 6-parameter map can be resolved to 0.042 sigma_ref and a 12-parameter one
+#     to 0.059, while an 830k-parameter head would need ~3e9 muons. The objective
+#     had given 830k parameters the job of describing a ~0.02 sigma_ref effect.
+#
+# The coefficients come from `scripts_joint/structured_mean_map_fit.py`, fitted on
+# the P1a paired Delphes TRAIN split and scored on its disjoint TEST split. They
+# are the balanced mean of the two trained regions' tables, matching how the
+# model's own condition statistics are balanced across regions. Upsilon is not
+# used to build them. This is the "unpaired training + a small amount of
+# independent paired calibration information" tier, not paired training: the
+# coefficients are a frozen constant in the config, and train_joint_epoch still
+# draws x and z independently.
+#
+# DISCLOSURE. The reference is Delphes, not CMS, so the table encodes the Delphes
+# card's own calibration residual. Applying it to a model trained on CMS data is
+# a declared approximation; its size is 1e-3 in log pT, i.e. 2% of the response's
+# conditional width, and it is the *whole* mean map in this arm.
+#
+# Pre-declared readout (fixed BEFORE the run; same estimator as the baselines).
+#   Primary, conditional (P1a bench, 0.10 sigma_ref tolerance): the conditional
+#     bias must stay inside tolerance at all three scales, as MEANOFF does
+#     (J/psi 0.0150, Upsilon 0.0116, Z 0.0055), and the mean-map error must stay
+#     below ~1 sigma_ref. Predictions: J/psi and Z should pass easily (the table
+#     was fitted on them); Upsilon is out of domain and is the honest test.
+#   Primary, width: the structured map is meant to buy back the marginal fit that
+#     MEANOFF gave up, so the conditional width ratio should be closer to
+#     [0.90, 1.10] than MEANOFF's 0.802 / 0.679. If it is not, the width is
+#     kernel-limited and the map's contribution to it was never the issue.
+#   Mechanism: the decoded J/psi mass robust half-width should stay near 0.140
+#     (MEANOFF 0.1402, kneeStd 0.1392, reference 0.1403), and the in-domain
+#     objective should sit BETWEEN MEANOFF (2.278) and kneeStd (1.872) at 20
+#     epochs, because the structure recovers a little of the marginal fit and
+#     nothing else.
+#   Falsifier: conditional bias outside 0.10 sigma_ref at J/psi or Z. The table
+#     was fitted on exactly those scales, so failing there means the encoder/decoder
+#     table construction is wrong rather than the map's capacity.
+#
+# Budget: 20 epochs, stage 1 only (~27 min at 79 s/epoch on the local RTX 4080).
+# Stages 2-3 are explicitly disabled for the same reason as MEANOFF: they fit the
+# same three terms at the same weights and only change the noise multipliers.
+extends: cms_Joint_runH_kneeStd.yaml
+
+run_label: "Run H kneeStd STRUCT - mean map replaced by a fitted 3-number table"
+run_name: Run_H_kneeStdSTRUCT
+
+model:
+  # The mean side gets the same treatment the noise side already had: a rigid
+  # fitted form instead of a free network.
+  mean_mode: structured
+  mean_eta_edges: [0.0, 0.5, 1.5, 2.4]
+  # mean_table[coordinate][eta bin]; coordinates are
+  # [log pT-, eta-, phi-, log pT+, eta+, phi+]. Only the two log-pT coordinates
+  # carry a table; the face coordinates are explicitly empty (no coherent shift),
+  # which is the honest default and is what the paired data shows.
+  # This is c, the fitted per-|eta| offset: the decoder SUBTRACTS it (Detector
+  # response takes pT down where the card overshoots).
+  mean_table:
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+    - [-3.935e-05, 1.159e-05, -7.065e-04]
+    - []
+    - []
+  decoder_noise_overrides:
+    # The encoder must ADD c back, so its table is -c: composition D(E(x)) is then
+    # the identity to first order. Same per-map override block the noise kernel
+    # already uses.
+    mean_table:
+      - [3.935e-05, -1.159e-05, 7.065e-04]
+      - []
+      - []
+      - [3.935e-05, -1.159e-05, 7.065e-04]
+      - []
+      - []
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    enabled: true
+    epochs: 20
+  - name: runH_stage2_stochastic_core
+    enabled: false
+  - name: runH_stage3_stochastic_tail
+    enabled: false
+
+comparison:
+  baseline_run: Run_H_kneeStd
+  controlled_change: >-
+    model.mean_mode: structured with a fitted 3-number per-|eta| table, replacing
+    the learned 830k-parameter mean head on both the encoder and the decoder
+    (the encoder's table is the negation). Data, loss coefficients, schedule,
+    kernel spec and selection rule inherited unchanged.
+  not_claimed: >-
+    This arm does not claim the table transfers to CMS (it is fitted on Delphes),
+    does not claim the width axis closes (that is the kernel's job and is
+    measured, not assumed), and does not change the encoder beyond pinning its
+    mean rows.

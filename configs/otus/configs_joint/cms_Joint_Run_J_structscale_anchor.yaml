@@ -1,0 +1,85 @@
+# Run J structscale_anchor - structure + ONE calibrated parameter + declared width anchor
+#
+# Plan A2 route 2 ("structure + 1 calibrated parameter + declared width anchor, NO
+# pairs"). It is cms_Joint_Run_J_structscale.yaml with exactly one controlled
+# change: the enabled stage also switches on the existing dimensionless width
+# anchor at weight 20.0. Nothing else moves - same frozen physics-kernel shape,
+# same one trainable amplitude scalar initialised at the declared calibration
+# 1.10 (clamped to [0.5, 2.0]), same mean-map-absent decoder, same data, loss,
+# 20-epoch stage-1 schedule and selection rule. The paired-calibration sample is
+# NOT consumed by this arm.
+#
+# WHAT THE ANCHOR IS (source: C:/Users/AhrixMarin/Desktop/otus_program/scripts/otus/scripts_joint/width_anchor.py; memory sections
+# 1.57-1.60). The anchor targets are MODEL-DERIVED, not hand-entered:
+#
+#     target(region) = A * within_std(region) / mass(region),   A = 1.434
+#
+# `within_std` is the project's own measured per-event decoded-mass width for the
+# region and `mass` is the resonance mass; `A` was solved from the arm whose
+# delivered peak is known to be correct (Run_H_kneeAmp, 1S peak 0.995x CMS) and
+# agrees with the independent geometric route to 1 % (memory section 1.59). The
+# loss penalises the batch RMS of the decoder's injected per-muon log-pT sigma in
+# log space (the RMS functional, not the per-event mean - section 1.59 measured
+# that the delivered peak follows the batch RMS). Applied per region every step,
+# it gives the one global scale a per-region demand; that is the whole idea of
+# the route.
+#
+# WHY WEIGHT 20.0. Memory section 1.58: at weight 1.0 the anchor LOSES to the
+# marginal objective (it plateaus at ratio ~0.85, the equilibrium between the
+# anchor pulling up and the marginal pulling down); at weight 20.0 it WINS and
+# both region ratios converge independently (J/psi 0.9851, Z 0.9380). That
+# historical run used the wrong functional (per-event mean); this arm uses the
+# corrected batch-RMS functional of sections 1.59-1.60 with the same binding
+# weight. Whether the anchor is the right instrument at all is being decided by
+# the A1 bench result - this config does not pre-judge it.
+#
+# PRE-DECLARED READ (fixed BEFORE the run):
+#   Primary, the mechanism: `train.structured_scale.decoder.values` must move
+#     off the declared 1.10 and settle at the value the anchor prefers; the
+#     anchor's own injected-RMS/target ratio must land inside [0.90, 1.10] on
+#     BOTH regions (the anchor's criterion; memory 1.58 accepted 0.9851/0.9380
+#     on the old functional).
+#   Primary, the observable: delivered Upsilon(1S) Gaussian-equivalent peak
+#     sigma / CMS reference, compared with the frozen Run_H_kneeAmp reference
+#     (0.995-1.007 of CMS in the record). The anchor exists to make the width
+#     turn out right; its own ratio passing while this misses is the failure the
+#     line already recorded twice (sections 1.58, 1.60).
+#   Regression, the within-z ratios: J/psi and Z within-z widths versus the
+#     frozen Run_H_kneeAmp values (J/psi ~1.48x of requirement, Z ~1.05x, both
+#     from memory 1.57) - the anchor must move them toward 1.0 without breaking
+#     the marginal regression.
+#   Falsifier: if the scale moves but neither the within-z ratios nor the 1S
+#     peak move toward the reference, the anchor is not acting through the
+#     amplitude and the route should be dropped.
+#
+# INFORMATION DISCIPLINE. The anchor uses only the project's measured widths and
+# masses plus the external CMS 1S reference that is already in the record
+# (documented in width_anchor.py). Upsilon is NOT a training/tuning region here:
+# the config's region_order is unchanged (jpsi, z), so the Upsilon target in
+# width_anchor.py is never evaluated in the loss. It is used only as the
+# post-unblinding readout above.
+#
+# Budget: 20 epochs, stage 1 only, inherited (~27-30 min at the lineage's rate).
+extends: cms_Joint_Run_J_structscale.yaml
+
+run_label: "Run J structscale_anchor - one calibrated amplitude scale + declared per-region width anchor (no pairs)"
+run_name: Run_J_structscale_anchor
+
+stages:
+  - name: runH_stage1_deterministic_warmup
+    width_anchor_weight: 20.0
+
+comparison:
+  baseline_run: Run_J_structscale
+  controlled_change: >-
+    The enabled stage adds the existing dimensionless width anchor at weight 20.0
+    (per-region, batch-RMS functional, A = 1.434 target derived from measured
+    within-std widths and masses). The frozen kernel shape, the single structured
+    amplitude initialised at 1.10, the data, loss, schedule and selection are
+    inherited unchanged, and no paired sample is consumed.
+  not_claimed: >-
+    Does not claim the anchor is the right instrument (the A1 bench decides
+    that), does not claim the anchor's target functional is exact, and does not
+    claim a CMS width: the comparisons above are against the frozen
+    Run_H_kneeAmp arm and the external 1S CMS reference only. Upsilon is not a
+    training region.

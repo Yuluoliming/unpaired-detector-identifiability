@@ -1,0 +1,1 @@
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*t8a_r3*' } | ForEach-Object { '{0} {1}' -f $_.ProcessId, ($_.CommandLine -replace '\s+',' ') }
